@@ -488,7 +488,9 @@ function loadLsSet(key: string): Set<string> {
 // ход брала свой дефолт (medium) и думала подолгу молча. Обновление кода само по
 // себе такую запись не лечит: она уже лежит в браузере. Поэтому — разовая чистка.
 const LEARNED_V_KEY = 'nf_learned_targets_v';
-const LEARNED_V = 3;
+// v4: Gemini 4 (argon / carbon / hydrogen / neon) — на «none» отвечали 400, и
+// общая ветка навсегда переставала слать им ступень: выбор глубины не действовал.
+const LEARNED_V = 4;
 
 function forgetStaleLearned(): void {
   try {
@@ -519,6 +521,7 @@ export function forgetLearnedModelQuirks(): void {
     THINK_OFF_OK_LS_KEY,
     THINK_OFF_NO_LS_KEY,
     EFFORT_FLOOR_LS_KEY,
+    EFFORT_CEIL_LS_KEY,
   ]) {
     try {
       localStorage.removeItem(k);
@@ -533,6 +536,7 @@ export function forgetLearnedModelQuirks(): void {
   thinkOffOk.clear();
   thinkOffNo.clear();
   effortFloor.clear();
+  effortCeil.clear();
   noThinkingField.clear();
   noPrefillTargets.clear();
   logEvent('info', 'llm', 'Выученные особенности моделей сброшены — движок определит их заново.');
@@ -551,7 +555,7 @@ function saveLsSet(key: string, set: Set<string>): void {
 // rememberAlwaysThink), но ждать первого отказа — значит подарить пользователю
 // один пыточно медленный ход на каждом новом браузере. Ошибка затравки дёшева:
 // управляемое размышление просто уступит место родному, и ход всё равно пройдёт.
-const ALWAYS_THINK_PATTERNS = /glm-?5|kimi-?k?[23]|deepseek-?(r1|reasoner)|minimax-?m[12]|gemini-?3/i;
+const ALWAYS_THINK_PATTERNS = /glm-?5|kimi-?k?[23]|deepseek-?(r1|reasoner)|minimax-?m[12]|gemini-?(?:[3-9]|\d{2})/i;
 
 // GEMINI 3. Отдельный случай внутри «всегда думающих», и разница существенная.
 //
@@ -566,9 +570,71 @@ const ALWAYS_THINK_PATTERNS = /glm-?5|kimi-?k?[23]|deepseek-?(r1|reasoner)|minim
 //
 // Ступени тоже свои: 'max' у Gemini нет (потолок — high), а 'minimal' новые Flash
 // (3.8) уже не принимают, поэтому самая низкая безопасная ступень — 'low'.
-const GEMINI3_RE = /gemini-?3/i;
+const GEMINI3_RE = /gemini-?(?:[3-9]|\d{2})/i;
+
+// GEMINI 4 (gemini-4-argon / -carbon / -hydrogen / -neon, ноябрь 2026). Тоже
+// думают всегда — выключить нельзя, «minimal» и thinking_budget дают 400.
+// Ступени: Argon и Carbon — low / medium / high (по умолчанию medium); Hydrogen и
+// Neon — ещё и xhigh (по умолчанию high). Источники: документация Gemini API
+// (thinking, OpenAI compatibility) и разборы провайдеров — см. историю изменений.
+const GEMINI4_XHIGH_RE = /gemini-?4[-_ .]?(hydrogen|neon)/i;
+const GEMINI4_RE = /gemini-?4/i;
+
+/** Ступень для Gemini 3+ из нашей шкалы: выкл → low, макс → xhigh (где есть) или high. */
+function geminiLevel(target: string, e: string): string {
+  if (e === 'none' || e === 'minimal') return 'low';
+  if (e === 'max') return GEMINI4_XHIGH_RE.test(target) && !effortCeil.has(target) ? 'xhigh' : 'high';
+  return e;
+}
+
+// Потолок: шлюз отказал в xhigh (не пропускает его или модель не та) — дальше high.
+const EFFORT_CEIL_LS_KEY = 'nf_effort_ceil';
+const effortCeil = loadLsSet(EFFORT_CEIL_LS_KEY);
+function rememberNoXhigh(target: string): void {
+  effortCeil.add(target);
+  saveLsSet(EFFORT_CEIL_LS_KEY, effortCeil);
+}
+
+/** Отказ «параметр reasoning_effort неизвестен» — только тогда его можно перестать слать. */
+function isUnknownEffortParam(text: string): boolean {
+  return (
+    /(unknown|unrecognized|unexpected|unsupported|extra|invalid)\s+(\w+\s+){0,2}(field|param(eter)?|argument|key|input)s?\b.{0,80}reasoning_effort/i.test(text) ||
+    /reasoning_effort.{0,80}(unknown|unrecognized|not (a )?(valid|supported|permitted|allowed) (field|param(eter)?|argument)|extra (inputs?|fields?) (are )?not permitted)/i.test(text)
+  );
+}
 
 const alwaysThinkTargets = loadLsSet(ALWAYS_THINK_LS_KEY);
+
+// ЧТО РЕАЛЬНО УШЛО. Выбор глубины в пресете — намерение; модели уходит то, что
+// из него получилось (подмена ступени, «не шлём», управляемое размышление). Без
+// этой строки «настройка не влияет» и «модель её игнорирует» выглядели одинаково.
+export interface SentEffort {
+  model: string;
+  requested?: string;
+  sent?: string;
+  at: number;
+}
+const SENT_EFFORT_LS_KEY = 'nf_last_effort';
+export function noteSentEffort(model: string, requested: string | undefined, sent: string | undefined): void {
+  try {
+    localStorage.setItem(SENT_EFFORT_LS_KEY, JSON.stringify({ model, requested, sent, at: Date.now() }));
+  } catch {
+    /* ignore */
+  }
+}
+export function lastSentEffort(): SentEffort | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(SENT_EFFORT_LS_KEY) || 'null');
+    return v && typeof v.model === 'string' ? v : null;
+  } catch {
+    return null;
+  }
+}
+/** Выучено ли «этой модели ступень не слать» (для подсказки в пресете). */
+export function effortSuppressed(baseUrl: string | undefined, model: string | undefined): boolean {
+  const base = (baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, '');
+  return !!model && noEffortTargets.has(targetKey(base, model)) && !alwaysThinks(targetKey(base, model));
+}
 function rememberAlwaysThink(key: string): void {
   alwaysThinkTargets.add(key);
   saveLsSet(ALWAYS_THINK_LS_KEY, alwaysThinkTargets);
@@ -621,9 +687,8 @@ function effortFor(target: string, effort: string | undefined): string | undefin
   // 'none' такая модель всё равно не примет, а МОЛЧАТЬ нельзя: без параметра она
   // берёт свой дефолт, который заведомо глубже. Берём самую низкую ступень.
   let e = effort === 'none' ? 'low' : effort;
-  // У Gemini 3 ступени low/medium/high: medium допустим (и это её дефолт), а 'max'
-  // не существует — потолок high.
-  if (GEMINI3_RE.test(target)) return e === 'max' ? 'high' : e;
+  // Gemini 3+: low/medium/high (у Gemini 4 Hydrogen и Neon ещё xhigh).
+  if (GEMINI3_RE.test(target)) return geminiLevel(target, effort);
   // GLM-5.x, Kimi и прочие: только low / high / max, medium они не понимают.
   if (e === 'medium') e = 'high';
   // Шлюз уже отказал в low — шлём самую низкую из принятых им.
@@ -804,13 +869,12 @@ const openAiCompatible: Provider = {
       ...(req.stop?.length ? { stop: req.stop } : {}),
     };
     let offSent = hasOffFields(body);
-    const post = (b: Record<string, unknown>) =>
-      apiFetch(`${base}/chat/completions`, {
+    const post = (b: Record<string, unknown>) => (noteSentEffort(model, req.reasoningEffort, b.reasoning_effort as string | undefined), apiFetch(`${base}/chat/completions`, {
         method: 'POST',
         signal: req.signal,
         headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify(b),
-      });
+      }));
     let res = await withRetry(() => post(body));
     // Адаптация под капризы шлюзов: параметры вне базового набора OpenAI-совместимые
     // провайдеры принимают по-разному. На 400 пробуем починить тело и повторить ОДИН раз:
@@ -856,7 +920,12 @@ const openAiCompatible: Provider = {
             'думалка модели включена, штрафы за повтор и температура на ней могут не действовать.'
         );
       }
-      if ('reasoning_effort' in b2 && isThinkingRequiredError(errText)) {
+      if (b2.reasoning_effort === 'xhigh' && /xhigh|thinking[_ ]?level|reason/i.test(errText)) {
+        // xhigh не принят (шлюз не пропускает или у модели его нет) — high, и запоминаем.
+        rememberNoXhigh(target);
+        b2.reasoning_effort = 'high';
+        fixes.push('reasoning_effort xhigh → high');
+      } else if ('reasoning_effort' in b2 && isThinkingRequiredError(errText)) {
         rememberAlwaysThink(target);
         const fixed = effortFor(target, req.reasoningEffort) ?? 'low';
         b2.reasoning_effort = fixed;
@@ -886,6 +955,8 @@ const openAiCompatible: Provider = {
         } else {
           delete b2.reasoning_effort;
           fixes.push('без reasoning_effort');
+          // Запоминаем, только если шлюз ПРЯМО сказал «такого параметра нет».
+          if (isUnknownEffortParam(errText) && !GEMINI3_RE.test(target)) rememberNoEffort(target);
         }
       }
       if (/max_completion_tokens/i.test(errText) && 'max_tokens' in b2) {
@@ -1011,8 +1082,7 @@ const openAiCompatible: Provider = {
     // круга. Один раз узнав про модель (в complete), дальше шлём сразу верное.
     const effort = effortFor(target, req.reasoningEffort);
     let off = offFields(target, req.reasoningEffort);
-    const postStream = (e: string | undefined) =>
-      withRetry(() =>
+    const postStream = (e: string | undefined) => (noteSentEffort(model, req.reasoningEffort, e), withRetry(() =>
         apiFetch(`${base}/chat/completions`, {
           method: 'POST',
           signal: req.signal,
@@ -1036,7 +1106,7 @@ const openAiCompatible: Provider = {
             ...(req.stop?.length ? { stop: req.stop } : {}),
           }),
         })
-      );
+      ));
     let res = await postStream(effort);
     if (res.status === 400 && !noStreamUsage.has(target)) {
       const t = await res.clone().text().catch(() => '');
@@ -1072,9 +1142,15 @@ const openAiCompatible: Provider = {
         const up = raiseEffortFloor(target, effort);
         logEvent('warn', 'llm', `Модель «${model}» не приняла reasoning_effort=${effort} — шлём ${up ?? 'без ступени'}.`);
         res = await postStream(up);
-      } else if (/reason/i.test(errText)) {
-        // Параметр не понят или понята не эта ступень (Kimi K3 принимал только
-        // "max"). Отличить нельзя — перестаём его слать этой модели вовсе.
+      } else if (effort === 'xhigh' && /xhigh|thinking[_ ]?level|reason/i.test(errText)) {
+        // xhigh не принят (шлюз не пропускает или модель не та) — дальше high.
+        rememberNoXhigh(target);
+        logEvent('warn', 'llm', `«${model}» не принял reasoning_effort=xhigh — шлём high (и запомнили).`);
+        res = await postStream('high');
+      } else if (isUnknownEffortParam(errText) && !GEMINI3_RE.test(target)) {
+        // Шлюз прямо сказал «такого параметра нет» — перестаём его слать этой
+        // модели. Только тогда: раньше хватало слова «reason» в любой ошибке, и
+        // Gemini 4 на одном отказе (none) навсегда теряла выбор глубины.
         rememberNoEffort(target);
         logEvent(
           'warn',

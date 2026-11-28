@@ -34,6 +34,8 @@ import type { AdvancedPromptBlock, LlmRole } from '../../shared/types';
 import { DEFAULT_TURN_LENGTH, TURN_LENGTH_BOUNDS, TURN_LENGTH_PRESETS, DEFAULT_BAN_WORDS, normalizeNarrativeMode, type NarrativeMode } from '../../shared/types';
 import { ExactTokensNote, TokenBadge } from '../../shared/TokenBadge';
 import { turnMaxTokens } from '../../ai/turnLimits';
+import { effortSuppressed, forgetLearnedModelQuirks, lastSentEffort } from '../../ai/providers';
+import { getConnection } from '../../ai/connection';
 
 // Редактор пресета промпта (Batch 3 §8) — вынесен в отдельное окно верхней панели,
 // отделён от настроек API. Каждый блок: порядок (drag&drop), роль system/user/assistant
@@ -734,8 +736,15 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
           {!isRp && <ChoiceFrequencyField cfg={cfg} patch={patch} />}
           <div className="sm:col-span-2">
             <label className="label">Глубина размышления модели (reasoning)</label>
+            {cfg.guidedThinking && (
+              <p className="text-xs text-amber-300 mb-1 nf-effort-guided">
+                Сейчас включено «Управляемое размышление» (ниже) — пока оно стоит, модели всегда уходит «Выкл»
+                (у моделей, где выключить нельзя, — самая низкая ступень). Выбор в этом списке не действует.
+              </p>
+            )}
             <select
-              className="input !py-1"
+              className="input !py-1 nf-effort-select"
+              disabled={!!cfg.guidedThinking}
               value={cfg.reasoningEffort ?? ''}
               onChange={(e) =>
                 patch({ reasoningEffort: (e.target.value || undefined) as PresetSettings['reasoningEffort'] })
@@ -748,15 +757,18 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
               <option value="high">Высокая — вдумчиво, медленно</option>
               <option value="max">Максимальная — очень медленно</option>
             </select>
+            <EffortStatus />
             <p className="text-xs text-gray-500 mt-1">
-              Для «думающих» моделей (Gemini 3 Pro, o-серия): меньше — заметно быстрее ответ. Именно
+              Для «думающих» моделей (Gemini 3 и 4, o-серия): меньше — заметно быстрее ответ. Именно
               скрытое «размышление» даёт задержку в десятки секунд. «Авто» = как у провайдера (у
               thinking-моделей это медленно). Если провайдер не понимает параметр — оставьте «Авто».
             </p>
             <p className="text-xs text-amber-300/80 mt-1">
               У части моделей размышление не выключается совсем: <b>Gemini 3</b> (ступени низкая /
-              средняя / высокая, по умолчанию средняя), GLM-5.x, Kimi, DeepSeek-R1 (низкая /
-              высокая / максимальная). На «Выкл» движок сначала просит провайдера выключить думалку
+              средняя / высокая, по умолчанию средняя), <b>Gemini 4</b> — Argon и Carbon (низкая / средняя /
+              высокая, по умолчанию средняя), Hydrogen и Neon (ещё и сверхвысокая xhigh, по умолчанию
+              высокая): «Выкл» им уходит как самая низкая ступень low, «Максимальная» — как xhigh у
+              Hydrogen и Neon и high у Argon и Carbon. GLM-5.x, Kimi, DeepSeek-R1 — низкая / высокая / максимальная. На «Выкл» движок сначала просит провайдера выключить думалку
               совсем (часть прокси и провайдеров, например Together, это умеют) и смотрит на ответ:
               выключилась — дальше ходы без неё; нет — шлёт самую низкую ДОПУСТИМУЮ ступень. Выученное
               запоминается, лишних запросов потом нет.
@@ -987,6 +999,41 @@ const BUDGET_PRESETS = [
 
 // Управляемое размышление: заменяет медленную родную «думалку» модели коротким
 // планом в <thinking> через префилл. Родной reasoning при этом форсится в none.
+// Что ушло модели в последнем запросе — выбор глубины и то, что из него вышло.
+const EFFORT_LABEL: Record<string, string> = { none: 'Выкл', low: 'Низкая', medium: 'Средняя', high: 'Высокая', max: 'Максимальная' };
+function EffortStatus() {
+  const [, bump] = useState(0);
+  const last = lastSentEffort();
+  const conn = getConnection();
+  const suppressed = effortSuppressed(conn.baseUrl, conn.model);
+  return (
+    <div className="mt-1 text-xs space-y-1 nf-effort-status">
+      {last && (
+        <p className="text-gray-400">
+          Последний запрос к «{last.model}»: выбрано «{last.requested ? EFFORT_LABEL[last.requested] ?? last.requested : 'Авто'}» → ушло{' '}
+          <b className="text-gray-200">{last.sent ? `reasoning_effort: ${last.sent}` : 'без reasoning_effort (решает модель)'}</b>
+          {last.requested && last.sent && last.requested !== last.sent && <span className="text-gray-500"> — ступень подогнана под модель</span>}
+        </p>
+      )}
+      {suppressed && (
+        <p className="text-amber-300 nf-effort-suppressed">
+          Для «{conn.model}» движок однажды решил, что шлюз не понимает reasoning_effort, и больше его не шлёт —
+          выбор выше сейчас не действует.{' '}
+          <button
+            className="underline"
+            onClick={() => {
+              forgetLearnedModelQuirks();
+              bump((x) => x + 1);
+            }}
+          >
+            Забыть выученное
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
 function GuidedThinkingField({
   cfg,
   patch,
