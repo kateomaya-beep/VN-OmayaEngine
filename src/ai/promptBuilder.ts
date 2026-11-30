@@ -750,6 +750,11 @@ async function buildMemoryPlan(
 // Режим кэша: блоки, которые меняются от хода к ходу, — в живой блок после
 // истории. Персонажи, память и меморибук делятся на неизменное и живое сами.
 const LIVE_DYNAMICS = new Set<DynamicSource>(['lorebook', 'state', 'gamemaster', 'voice']);
+// Макросы, значение которых меняется от хода к ходу (см. macros.ts): время и место
+// игры, номер хода, реальное время, последнее сообщение, статы, случайности,
+// переменные. {{summary}} меняется только при свёртке — он не в списке.
+const VOLATILE_MACRO =
+  /\{\{\s*(scene|location|date|time|turn|realdate|realtime|lastmessage|lastusermessage|stat\s*:|random\s*:|roll\s*:|getvar|setvar|addvar|incvar|decvar)/i;
 
 // КОРОТКИЕ НАПОМИНАНИЯ «НА ГЛУБИНЕ». Правила поведения лежат в начале системной
 // части — на длинной истории это примерно 3% от начала запроса, после них идут
@@ -1147,6 +1152,7 @@ export async function buildRequest(
   let liveRecalled = '';
   let liveChars: string[] = [];
   const liveBlocks: string[] = [];
+  const volatileMoved: string[] = [];
 
   const recentText =
     state.history
@@ -1295,6 +1301,13 @@ export async function buildRequest(
       liveBlocks.push(text);
       continue;
     }
+    // Статичный блок с меняющимся макросом (время, ход, {{random}}, последнее
+    // сообщение…) выше истории менял бы начало запроса каждый ход — тоже вниз.
+    if (cacheMode && !block.dynamic && historyAt === null && VOLATILE_MACRO.test(block.content)) {
+      liveBlocks.push(text);
+      volatileMoved.push(block.name || block.id);
+      continue;
+    }
     // ПОЛОЖЕНИЕ БЛОКА РЕШАЕТ, КУДА ОН УЙДЁТ. Раньше решала только роль: любой
     // system-блок улетал в системную часть, то есть в самое начало запроса, —
     // и опустить его ниже истории было НЕВОЗМОЖНО. Пользователь переставлял блок
@@ -1320,6 +1333,13 @@ export async function buildRequest(
   const REQUIRED_DYNAMICS: DynamicSource[] = [
     'world', 'plot', 'lorebook', 'characters', 'manifest', 'state', 'gamemaster', 'memory', 'memorybook',
   ];
+  if (volatileMoved.length) {
+    logEvent(
+      'info',
+      'prompt',
+      `Кэш: блоки пресета с меняющимися макросами [${volatileMoved.join(', ')}] перенесены в блок «сейчас» после истории — иначе они меняли бы начало запроса каждый ход.`
+    );
+  }
   const turnedOff = REQUIRED_DYNAMICS.filter((k) => disabledDynamics.has(k));
   if (turnedOff.length) {
     logEvent(

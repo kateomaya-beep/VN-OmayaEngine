@@ -29,6 +29,19 @@ let last: PrefixReport | null = null;
 
 const snippet = (s: string, i: number) => s.slice(Math.max(0, i - 30), i + 60).replace(/\s+/g, ' ').trim();
 
+// Заголовок блока, внутри которого стоит конец текста: «== MEMORY ==», «TURN
+// LENGTH (…)», «[STATE …]». Нужен, чтобы назвать виновника, а не «системная часть».
+function blockHeader(upTo: string): string {
+  const lines = upTo.split('\n');
+  for (let j = lines.length - 1; j >= 0; j--) {
+    const l = lines[j].trim();
+    if (/^={2,}\s*\S/.test(l) || /^\[[A-Z][^\]]{3,}\]?/.test(l) || /^[A-Z][A-Z0-9 '’&/-]{3,}(\s*\(|:)/.test(l)) {
+      return l.replace(/^=+\s*|\s*=+$/g, '').slice(0, 70);
+    }
+  }
+  return '';
+}
+
 /** Запрос хода рассказчика: сравнить с прошлым и запомнить. */
 export function probePrefix(model: string, messages: Msg[]): PrefixReport {
   const segs = messages.map((m) => `${m.role}\u0000${asText(m.content)}`);
@@ -57,6 +70,11 @@ export function probePrefix(model: string, messages: Msg[]): PrefixReport {
       // Сообщение просто дописано в конец (прошлый запрос короче) — это не поломка.
       if (a === undefined) where = undefined;
       else {
+        // В системной части — какой именно блок: ближайший заголовок над местом.
+        if (i === 0 && messages[0].role === 'system') {
+          const head = blockHeader(b.slice(b.indexOf('\u0000') + 1, Math.max(0, k)));
+          if (head) where = `системная часть, блок «${head}»`;
+        }
         before = snippet(a.split('\u0000').slice(1).join('\u0000'), Math.max(0, k - a.indexOf('\u0000') - 1));
         after = snippet(b.split('\u0000').slice(1).join('\u0000'), Math.max(0, k - b.indexOf('\u0000') - 1));
       }
