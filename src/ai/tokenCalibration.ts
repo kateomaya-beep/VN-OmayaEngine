@@ -75,10 +75,22 @@ export function takeLastUsage(): ProviderUsage | null {
 
 /** Цифры последнего ХОДА — для счётчика в пресете. */
 export function markMainUsage(u: ProviderUsage | null, estimate?: number): void {
-  if (u) lastMainUsage = { ...u, estimate };
+  if (!u) return;
+  lastMainUsage = { ...u, estimate };
+  try {
+    localStorage.setItem('nf_last_turn_usage', JSON.stringify(lastMainUsage));
+  } catch {
+    /* ignore */
+  }
 }
+// После перезагрузки — из сохранённого: иначе до первого хода счётчик пуст.
 export function lastTurnUsage(): (ProviderUsage & { estimate?: number }) | null {
-  return lastMainUsage;
+  if (lastMainUsage) return lastMainUsage;
+  try {
+    return JSON.parse(localStorage.getItem('nf_last_turn_usage') || 'null');
+  } catch {
+    return null;
+  }
 }
 
 /** Достать цифры из usage ответа (OpenAI / OpenRouter / Gemini-совместимый). */

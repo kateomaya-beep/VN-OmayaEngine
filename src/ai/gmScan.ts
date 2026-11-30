@@ -48,6 +48,7 @@ function extractJson(raw: string): string | null {
 
 async function scanJson(system: string, user: string): Promise<any> {
   const raw = await runCompletion({
+    purpose: 'Game Master',
     system,
     messages: [{ role: 'user', content: user }],
     temperature: 0.2,

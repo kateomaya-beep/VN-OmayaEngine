@@ -569,6 +569,7 @@ async function completeWithRetry(
   attachments?: { mime: string; b64: string }[]
 ): Promise<string> {
   const first = await runCompletion({
+    purpose: 'Телефон',
     system,
     messages,
     temperature: Math.min(temperature, 1),
@@ -587,6 +588,7 @@ async function completeWithRetry(
       .join('')})`
   );
   const second = await runCompletion({
+    purpose: 'Телефон',
     system: `${system}\n\nReply with the message text directly; no thinking out loud, never empty.`,
     messages,
     temperature: Math.min(temperature, 1),

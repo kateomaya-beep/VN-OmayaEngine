@@ -7,6 +7,9 @@ import { activeTokenizer, TOKENIZER_LABEL } from '../../../ai/tokenCount';
 import { liveHistoryAllowance, liveHistoryTokens } from '../../../ai/memoryEngine';
 import { effectiveContextBudget } from '../../../ai/gatewayLimit';
 import { lastPrefixReport } from '../../../ai/cacheProbe';
+import { clearSpend, recentSpend, spendToday } from '../../../ai/spendLog';
+import { streamUsageDropped } from '../../../ai/providers';
+import { getConnection } from '../../../ai/connection';
 
 // Кэш провайдера: сколько прошлого хода прочитано из кэша и почему не больше.
 // Кэш берёт только НАЧАЛО запроса, совпавшее с прошлым до байта: всё, что
@@ -42,6 +45,84 @@ function CacheLine({ real }: { real: ReturnType<typeof lastTurnUsage> }) {
             : 'Всё ниже этого места из кэша не берётся.'}
         </div>
       )}
+    </div>
+  );
+}
+
+const k = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)}к` : n >= 1000 ? `${(n / 1000).toFixed(1)}к` : String(n));
+
+// Расход за сегодня по назначению запросов. Ход — это не один запрос: рядом идут
+// свёртка памяти, Game Master, добор сводки, студия; цифра шлюза — их сумма.
+function SpendToday() {
+  const [, bump] = useState(0);
+  const { groups, total } = spendToday();
+  const conn = getConnection();
+  const blind = streamUsageDropped(conn.baseUrl, conn.model);
+  if (!total.n) return <div className="nf-spend text-gray-500">Расход за сегодня появится после первых запросов.</div>;
+  const avg = total.n - total.unknown > 0 ? Math.round((total.prompt + total.output) / (total.n - total.unknown)) : 0;
+  const sentAvg = total.sent ? Math.round(total.sent / total.n) : 0;
+  return (
+    <div className="nf-spend rounded-lg bg-white/[0.04] px-2 py-1.5 space-y-1">
+      <div className="flex justify-between gap-2">
+        <b className="text-gray-200">Расход сегодня</b>
+        <button className="text-gray-500 hover:text-gray-300" onClick={() => (clearSpend(), bump((x) => x + 1))}>
+          сбросить
+        </button>
+      </div>
+      {groups.map((g) => (
+        <div key={g.purpose} className="nf-spend-row">
+          <div className="flex justify-between gap-2">
+            <span className="truncate text-gray-300">{g.purpose}</span>
+            <span className="shrink-0">{g.n} зап.</span>
+          </div>
+          {g.sent > 0 && (
+            <div className="text-gray-400">
+              отправили {g.sentExact ? '' : '≈'}
+              {k(Math.round(g.sent / g.n))} в среднем, самый большой {k(g.sentMax)}
+            </div>
+          )}
+          <div className="text-gray-500">
+            {g.n === g.unknown
+              ? 'шлюз: счёт не прислал'
+              : `шлюз: вход ${k(g.prompt)}${g.cached ? ` (из кэша ${Math.round((g.cached / Math.max(1, g.prompt)) * 100)}%)` : ''} · выход ${k(g.output)}${g.reasoning ? ` · размышление ${k(g.reasoning)}` : ''}`}
+          </div>
+        </div>
+      ))}
+      <div className="pt-1 border-t border-white/10">
+        Всего: <b className="text-gray-200">{total.n}</b> запр.
+        {sentAvg ? `, отправили в среднем ${k(sentAvg)}` : ''}
+        {total.n > total.unknown
+          ? `; по счёту шлюза вход ${k(total.prompt)}${total.cached ? ` (из кэша ${k(total.cached)})` : ''}, выход ${k(total.output)}${avg ? `, в среднем ${k(avg)} на запрос` : ''}`
+          : ''}
+        .
+      </div>
+      {total.unknown > 0 && (
+        <div className="text-amber-300/90">
+          У {total.unknown} запр. шлюз не прислал счёт токенов — их в сумме нет.
+          {blind ? ' Для этой модели мы перестали просить счёт в потоке (шлюз рвал слова), поэтому ходы не считаются.' : ''}
+        </div>
+      )}
+      <details className="nf-spend-recent">
+        <summary className="cursor-pointer text-gray-300">Последние запросы</summary>
+        <div className="mt-1 space-y-0.5">
+          {recentSpend(12).map((e, i) => (
+            <div key={i} className="flex justify-between gap-2">
+              <span className="truncate">
+                {new Date(e.at).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })} {e.purpose}
+                {e.images ? ` · ${e.images} карт.` : ''}
+              </span>
+              <span className="shrink-0 text-gray-400">
+                {e.sent !== undefined ? `${e.sentExact ? '' : '≈'}${k(e.sent)}` : '—'}
+                {e.prompt ? ` / шлюз ${k(e.prompt)}` : ''}
+              </span>
+            </div>
+          ))}
+        </div>
+      </details>
+      <div className="text-gray-500">
+        «Отправили» — наш счёт ровно того текста, что ушёл в шлюз; «шлюз» — его собственный счёт. Здесь сырые токены. Панель шлюза может считать «с учётом множителей моделей» — тогда её цифра больше во столько
+        раз, каков множитель модели.
+      </div>
     </div>
   );
 }
@@ -134,6 +215,7 @@ export function TokenCounter({ project, state }: { project: Project; state: Runt
               <div>Счёт провайдера появится после хода (если шлюз его отдаёт).</div>
             )}
             <CacheLine real={real} />
+            <SpendToday />
             {gw && (
               <div className="text-amber-300/90">
                 Ваш шлюз считает токены по-своему — в {data.factor.toFixed(2)} раза больше словаря модели (узнали

@@ -1,6 +1,8 @@
 import { probePrefix } from '../cacheProbe';
+import { noteSpend, type SentSize } from '../spendLog';
+import { countTokens } from '../tokenCount';
 import { repairChunkBreaks } from '../chunkSeams';
-import { noteActiveModel, parseUsage, recordUsage } from '../tokenCalibration';
+import { noteActiveModel, parseUsage, recordUsage, takeLastUsage } from '../tokenCalibration';
 import type { LlmMessage, ApiConnection } from '../../shared/types';
 import { postProcessPrompt, type PromptNames } from '../promptPostProcess';
 import { getPresetSettings } from '../presetSettings';
@@ -30,6 +32,8 @@ export interface CompletionRequest {
   // Ход рассказчика: если ответ обрежется по потолку, сказать игроку прямо (тостом),
   // а не только в журнале. У служебных запросов (саммари, сводка) свои сообщения.
   reportCut?: boolean;
+  // На что запрос — для журнала расхода («Ход», «Свёртка памяти», «Game Master»…).
+  purpose?: string;
   // Глубина размышления reasoning-моделей → reasoning_effort. Меньше = быстрее.
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'max';
   // Ядерная выборка и штрафы за повтор (−2…2). Уходят, только если заданы:
@@ -839,6 +843,10 @@ function promptCharsOf(messages: { content: unknown }[], system = ''): number {
 // Шлюзы, которые не поняли stream_options (просьбу прислать usage в конце потока).
 const NO_STREAM_USAGE_LS_KEY = 'nf_no_stream_usage';
 const noStreamUsage = loadLsSet(NO_STREAM_USAGE_LS_KEY);
+/** Перестали просить у шлюза счёт токенов в потоке — счётчик расхода слепнет. */
+export function streamUsageDropped(baseUrl: string | undefined, model: string | undefined): boolean {
+  return noStreamUsage.has(targetKey((baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, ''), model || ''));
+}
 
 const openAiCompatible: Provider = {
   async complete(conn, apiKey, req) {
@@ -1493,6 +1501,9 @@ export async function runCompletion(req: CompletionRequest): Promise<string> {
   const method = getPresetSettings().promptProcessing;
   const shaped = postProcessPrompt(req.system, req.messages, method, req.names || {});
   req = { ...req, system: shaped.system, messages: shaped.messages };
+  // Размер ровно того, что уходит в шлюз, — для журнала расхода. Считаем словарём
+  // модели в фоне, пока идёт запрос; к ответу счёт уже готов.
+  const sentSize = measureSent(req);
   // Диагностика: размер запроса + активны ли префилл/reasoning — чтобы по логам
   // сразу понять, не пресет ли мешает (некоторые провайдеры не принимают префилл).
   const reqChars = req.system.length + req.messages.reduce((n, m) => n + m.content.length, 0);
@@ -1542,6 +1553,7 @@ export async function runCompletion(req: CompletionRequest): Promise<string> {
       throw new Error(`Шлюз вернул ошибку вместо ответа модели:\n${text.slice(0, 800)}`);
     }
     logEvent('info', 'llm', `Ответ получен за ${Date.now() - started} мс (${out.length} симв.)`);
+    noteSpend(req.purpose || (req.reportCut ? 'Ход рассказчика' : 'Прочее'), model, freshUsage(started), await sentSize);
     return out;
   } catch (e) {
     // Отказ по размеру — запоминаем счёт шлюза: следующая сборка уложится в его
@@ -1567,6 +1579,23 @@ export async function runCompletion(req: CompletionRequest): Promise<string> {
   }
 }
 
+// Счёт провайдера именно этого запроса (не оставшийся от прошлого).
+function freshUsage(since: number) {
+  const u = takeLastUsage();
+  return u && u.at >= since ? u : null;
+}
+function measureSent(req: CompletionRequest): Promise<SentSize> {
+  const texts = [req.system, ...req.messages.map((m) => m.content), req.prefill || ''];
+  return countTokens(texts)
+    .then((r) => ({
+      sent: r.counts.reduce((a, b) => a + b, 0) + 4 * (req.messages.length + 1),
+      sentExact: r.exact,
+      ...(req.attachments?.length ? { images: req.attachments.length } : {}),
+    }))
+    .catch(() => ({ sent: texts.reduce((n, t) => n + estimateTokens(t), 0), sentExact: false }));
+}
+const PURPOSE_BY_ROLE: Record<string, string> = { summary: 'Свёртка памяти', assetSelector: 'Подбор фонов и музыки' };
+
 // Явное подключение (саммари/эмбеддинги); нет — берём глобальное основное.
 export async function runCompletionWith(
   conn: ApiConnection | undefined,
@@ -1575,11 +1604,15 @@ export async function runCompletionWith(
 ): Promise<string> {
   const effective = conn || getConnection();
   const apiKey = conn ? getApiKey(keyRole) : getApiKey(effective.provider);
+  const started = Date.now();
+  const sentSize = measureSent(req);
   try {
-    return await getProvider(effective.provider).complete(effective, apiKey, {
+    const out = await getProvider(effective.provider).complete(effective, apiKey, {
       ...req,
       model: req.model || effective.model,
     });
+    noteSpend(req.purpose || PURPOSE_BY_ROLE[keyRole] || keyRole, req.model || effective.model || '?', freshUsage(started), await sentSize);
+    return out;
   } catch (e) {
     logEvent('error', 'llm', 'Доп. запрос (' + keyRole + '): ' + (e as Error).message);
     throw e;

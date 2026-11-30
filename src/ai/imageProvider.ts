@@ -1,4 +1,6 @@
 import type { ImageGenConfig, ImageAspectRatio, ImageSizeTier } from '../shared/types';
+import { noteSpend } from './spendLog';
+import { parseUsage } from './tokenCalibration';
 import { getApiKey } from './keys';
 import { getConnection } from './connection';
 import { netFetch } from './providers';
@@ -383,6 +385,7 @@ async function generateOpenAiChat(cfg: ImageGenConfig, input: ImageGenInput): Pr
   if (!res.ok) throw imageHttpError(res.status, url, await res.text().catch(() => ''), cfg);
 
   const data = await res.json();
+  noteSpend('Картинка (через шлюз)', model, parseUsage(model, data?.usage, 0));
   const msg = data?.choices?.[0]?.message;
   const blob = extractChatImage(msg);
   if (blob) return blob;

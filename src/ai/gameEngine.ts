@@ -874,6 +874,7 @@ async function runTurnOnce(
         ? () => onStream({ prose: dropPrefill(streamingProse(acc), hidePf), thinking: thinkingNow() })
         : undefined;
       return runCompletion({
+        purpose: 'Ход рассказчика',
         system: req.system,
         messages: extra ? [...req.messages, { role: 'user' as const, content: extra }] : req.messages,
         prefill: req.prefill,
@@ -936,6 +937,7 @@ async function runTurnOnce(
       logEvent('warn', 'llm', 'Модель не прислала служебную сводку — добираю отдельным запросом');
       try {
         const patch = await runCompletion({
+          purpose: 'Добор сводки (модель её не прислала)',
           system:
             'You extract a status block from a roleplay turn. Reply with the block only: no prose, no explanation, no code fences.',
           messages: [
@@ -999,6 +1001,7 @@ async function runTurnOnce(
   }
 
   let raw = await runCompletion({
+    purpose: 'Ход рассказчика',
     system: req.system,
     messages: req.messages,
     prefill: req.prefill,
@@ -1032,6 +1035,7 @@ async function runTurnOnce(
         : 'Ответ не разобран — повторяю запрос с пониженной температурой'
     );
     raw = await runCompletion({
+      purpose: 'Ход рассказчика (повтор)',
       system: req.system,
       messages: [...req.messages, { role: 'user', content: RETRY_HINT }],
       prefill: req.prefill,

@@ -195,6 +195,7 @@ export function AssistantChat(props?: {
       );
       let acc = '';
       const raw = await runCompletion({
+        purpose: 'Ассистент',
         system: buildAssistantSystem(project, cfg.assistantPersona, state, cfg.userProfile, cfg.assistantInstructions, stateReadOnly, ctxPreset, pass),
         messages,
         temperature: Math.min(cfg.temperature, 1),

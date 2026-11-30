@@ -93,6 +93,7 @@ export function studioRequest(req: CompletionRequest): CompletionRequest {
 export async function studioCompletion(req: CompletionRequest): Promise<string> {
   const c = studioConnection();
   try {
+    req = { ...req, purpose: req.purpose || 'Студия картинок' };
     return await runCompletion(c ? { ...req, connection: c, model: c.conn.model } : req);
   } catch (e) {
     if (!c || (e as Error)?.name === 'AbortError') throw e;
