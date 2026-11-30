@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Modal } from '../../shared/ui';
 import { ApiConnectionField } from '../constructor/editors/ApiConnectionField';
-import { useConnection } from '../../ai/connection';
+import { cachePromptOn, setCachePrompt, useConnection } from '../../ai/connection';
 import { useConnectionPresets } from '../../ai/connectionPresets';
 import { isProxyActive, recheckProxy, forgetLearnedModelQuirks } from '../../ai/providers';
 import { pushToast } from '../../shared/toast';
@@ -19,6 +19,7 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
   const { connection, setConnection } = useConnection();
   const { presets, activeId, saveCurrent, apply, remove } = useConnectionPresets();
   const [proxy, setProxy] = useState<boolean | null>(null);
+  const [cacheOn, setCacheOn] = useState(cachePromptOn);
   useEffect(() => {
     if (open) isProxyActive().then(setProxy);
   }, [open]);
@@ -162,6 +163,28 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
         keyRole={connection.provider}
         onChange={(conn) => setConnection(conn)}
       />
+
+      <label className="nf-cache-toggle flex items-start gap-2 text-sm cursor-pointer mt-3 rounded-lg border border-white/10 p-3">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={cacheOn}
+          onChange={(e) => {
+            setCachePrompt(e.target.checked);
+            setCacheOn(e.target.checked);
+          }}
+        />
+        <span>
+          Кэшировать запрос
+          <span className="block text-[11px] text-gray-500 mt-0.5">
+            Начало запроса перестаёт меняться от хода к ходу — провайдер может брать его из кэша (обычно в разы дешевле).
+            Наверху — пресет, мир и анкеты; перед историей — главы памяти и снапшот; всё, что меняется каждый ход
+            (состояние персонажей, Game Master, часы и деньги, лорбук, вспомненное из памяти), — одним блоком после
+            истории, перед вашим ходом. Содержимое то же, меняется только порядок. Если игра стала хуже — снимите
+            галочку: запрос снова соберётся как раньше. Сработал ли кэш — видно в счётчике токенов (блок «Кэш»).
+          </span>
+        </span>
+      </label>
 
       {/* Ассистенту-соавтору — своё подключение, например на модели подешевле.
           Выключено — ассистент ходит через основное, как раньше. */}

@@ -44,3 +44,25 @@ export const useConnection = create<ConnStore>((set) => ({
     set({ connection: c });
   },
 }));
+
+// КЭШИРОВАНИЕ ЗАПРОСА (галочка в подключении). Провайдер берёт из кэша только
+// начало запроса, совпавшее с прошлым ходом до байта. С галочкой запрос собирается
+// так, чтобы начало не менялось: неизменное (пресет, мир, анкеты) — наверху,
+// память — перед историей, а всё, что меняется каждый ход, — одним блоком после
+// истории. Выключено — запрос собирается ровно как раньше.
+const CACHE_KEY = 'nf_cache_prompt';
+export function cachePromptOn(): boolean {
+  try {
+    return localStorage.getItem(CACHE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+export function setCachePrompt(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(CACHE_KEY, '1');
+    else localStorage.removeItem(CACHE_KEY);
+  } catch {
+    /* ignore */
+  }
+}

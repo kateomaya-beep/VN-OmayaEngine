@@ -25,6 +25,7 @@ import { estimateTokens } from '../shared/utils';
 import { activeTokenizer, prefetchTokens } from './tokenCount';
 import { effectiveContextBudget, gatewayFix } from './gatewayLimit';
 import { turnMaxTokens } from './turnLimits';
+import { cachePromptOn } from './connection';
 
 // Служебные токены роли вокруг каждого сообщения (Gemini, OpenAI — около 4).
 const MSG_OVERHEAD = 4;
@@ -217,7 +218,11 @@ function whoIsWhoBlock(
   // токены и прямое приглашение модели писать служебные пометки в прозе.
   mode: NarrativeMode = 'vn',
   // Свежий кусок истории + ход игрока — по нему в РП определяем, кто сейчас в игре.
-  recentText = ''
+  recentText = '',
+  // РЕЖИМ КЭША: ростер делится на неизменное (анкеты — в начало запроса) и живое
+  // (статусы, досье, отношения — в блок «сейчас» после истории). Без него — одна
+  // строка за другой, ровно как раньше.
+  split?: { live: string[] }
 ): string {
   const turnNow = state.turnCount;
   const roleLabel: Record<string, string> = {
@@ -304,14 +309,39 @@ function whoIsWhoBlock(
   // 1) Персонажи проекта — с карточкой. В фокусе карточка полная (см. focusCharacters).
   const hero = project.characters.find((c) => c.role === 'protagonist' && !onScreenIds.includes(c.id));
   const focus = focusCharacters(project, state, onScreenIds, mode, recentText);
+  // В режиме кэша полная анкета наверху — по РОЛИ, а не по упоминаниям: иначе она
+  // прыгала бы между полной и короткой каждый ход и рушила начало запроса. Тот,
+  // кого упомянули только что, получает полную анкету в живом блоке.
+  // В новелле фокус — кто на сцене, это тоже меняется каждый ход; поэтому в режиме
+  // кэша — одно правило на оба режима: по роли.
+  const stableFocus = split ? focusCharacters(project, state, [], 'rp', '') : focus;
 
   for (const c of project.characters) {
     seen.add(c.id);
-    const inFocus = focus.includes(c);
+    const inFocus = stableFocus.includes(c);
     const e = activeReg.find((r) => r.id === c.id || r.sheetId === c.id);
     const aka = (e?.aliases || []).filter((a) => normName(a) !== normName(c.name));
     const head = `### ${c.name} — id: ${c.id} | ${roleLabel[c.role] || c.role}${aka.length ? ` | aka: ${aka.join(', ')}` : ''}`;
     const lines = [head];
+    // Живые строки: в режиме кэша — отдельно, в блок «сейчас»; без него — на месте.
+    const liveLines: string[] = [];
+    const now$ = (x: string) => (split ? liveLines : lines).push(x);
+    if (split && !inFocus && focus.includes(c)) {
+      liveLines.push(`Full sheet (in focus now): ${expandMacros(c.card.personality, ctx)}`);
+      if (c.card.appearance.trim()) liveLines.push(`Appearance: ${expandMacros(c.card.appearance, ctx)}`);
+      if (c.card.backstory.trim()) liveLines.push(`Backstory: ${expandMacros(c.card.backstory, ctx)}`);
+      liveLines.push(`Speech: ${expandMacros(c.card.speechStyle, ctx)}`);
+      if (c.card.relationshipArc) liveLines.push(`Arc: ${expandMacros(c.card.relationshipArc, ctx)}`);
+      if (mode !== 'rp') {
+        const emotions = Object.keys(c.sprites);
+        liveLines.push(`Emotions available: ${emotions.length ? emotions.join(', ') : '(no sprites — name + text)'}`);
+      }
+      if (hasExtraOutfits(c)) {
+        liveLines.push(
+          `Outfits (default "${defaultOutfitTag(c)}"): ${characterOutfits(c).join(', ')}`
+        );
+      }
+    }
     if (inFocus) {
       lines.push(`Who they are: ${expandMacros(c.card.personality, ctx)}`);
       if (c.card.appearance.trim()) lines.push(`Appearance: ${expandMacros(c.card.appearance, ctx)}`);
@@ -321,7 +351,7 @@ function whoIsWhoBlock(
       // она реально отличается от анкетной — иначе это была бы вторая копия.
       const dNow = dossierOf(c.id, c.name)?.appearance?.trim();
       if (dNow && normName(dNow) !== normName(c.card.appearance)) {
-        lines.push(`Appearance now (newer than the sheet): ${dNow}`);
+        now$(`Appearance now (newer than the sheet): ${dNow}`);
       }
       if (c.card.backstory.trim()) lines.push(`Backstory: ${expandMacros(c.card.backstory, ctx)}`);
       lines.push(`Speech: ${expandMacros(c.card.speechStyle, ctx)}`);
@@ -332,19 +362,19 @@ function whoIsWhoBlock(
     const evo = evolutionLines(state, c.name, c.id, inFocus);
     if (evo) lines.push(evo);
     const d = dossierOf(c.id, c.name);
-    if (d?.roleToHero) lines.push(`To the hero: ${d.roleToHero}`);
+    if (d?.roleToHero) now$(`To the hero: ${d.roleToHero}`);
     // ТЕГИ — то, что помнит о человеке сама игра: что он знает, что обещал, чем
     // обязан. Модель их писала, движок хранил, панель показывала — а ростер НЕТ,
     // и обратно они не возвращались никогда. Тайна, которую герой кому-то
     // доверил, жила ровно до тех пор, пока та сцена не уезжала из контекста.
-    if (d?.tags?.length) lines.push(`Known about them (lasting facts): ${d.tags.join('; ')}`);
+    if (d?.tags?.length) now$(`Known about them (lasting facts): ${d.tags.join('; ')}`);
     const ph = phoneNote(state, whoIs(c.id, c.name));
-    if (ph) lines.push(ph);
-    const now = nowLine(c.id, c.name, inFocus);
-    if (now) lines.push(now);
+    if (ph) now$(ph);
+    const now = nowLine(c.id, c.name, split ? focus.includes(c) : inFocus);
+    if (now) now$(now);
     if (c.role !== 'protagonist') {
       const r = rels[c.id] || c.relationship;
-      lines.push(
+      now$(
         `Feelings toward the hero (statChanges ids, -100..100): ❤️ rel:${c.id}:affection=${r.affection}, 🔥 rel:${c.id}:passion_stat=${r.passion_stat}, 🍀 rel:${c.id}:friendship=${r.friendship}, 🎖 rel:${c.id}:respect=${r.respect}`
       );
     }
@@ -366,9 +396,11 @@ function whoIsWhoBlock(
       }
     }
     entries.push(lines.join('\n'));
+    if (split && liveLines.length) split.live.push([`### ${c.name} — id: ${c.id}`, ...liveLines].join('\n'));
   }
 
   // 2) Люди из реестра/досье без карточки проекта — те, кого завёл сам сюжет.
+  // В режиме кэша они целиком живые: всё о них — из досье, которое пишет игра.
   for (const e of activeReg) {
     if (seen.has(e.id) || (e.sheetId && seen.has(e.sheetId))) continue;
     seen.add(e.id);
@@ -387,10 +419,11 @@ function whoIsWhoBlock(
     if (ph) lines.push(ph);
     const now = nowLine(e.id, e.canonicalName) || (e.status ? `Now: status: ${e.status}` : '');
     if (now) lines.push(now);
-    entries.push(lines.join('\n'));
+    if (split) split.live.push(lines.join('\n'));
+    else entries.push(lines.join('\n'));
   }
 
-  if (!entries.length) return '(no characters yet — introduce them via character_new)';
+  if (!entries.length && !split?.live.length) return split ? '' : '(no characters yet — introduce them via character_new)';
 
   return (
     entries.join('\n\n') +
@@ -527,6 +560,13 @@ function fitToc(chapters: MemoryBookEntry[], numbers: Map<string, number>, cap: 
 interface MemoryPlan {
   memory: string;
   memorybook: string;
+  /** Режим кэша: память без фактов (меняется только при свёртке). */
+  memoryStable: string;
+  factsText: string;
+  /** Режим кэша: только постоянные записи меморибука. */
+  memorybookStable: string;
+  /** Режим кэша: сработавшее по ключам и найденное поиском — в живой блок. */
+  recalled: string;
 }
 
 export interface MemorySelection {
@@ -629,23 +669,31 @@ async function buildMemoryPlan(
   }
   if (sel.snapText) parts.push(sel.snapText);
   if (m.liveSummary.trim()) parts.push(`AUTHOR'S ARC NOTE:\n${m.liveSummary}`);
+  // Память без фактов — для режима кэша: факты дописываются по ходу игры и едут
+  // в живой блок, а главы со снапшотом меняются только при свёртке.
+  const memoryStable = parts.join('\n\n') || '(memory is empty — this is the start of the story)';
   const facts = m.facts.filter((f) => f.kind !== 'choice');
+  let factsText = '';
   if (facts.length) {
-    parts.push(
-      `KEY FACTS (canon):\n${facts
-        .slice(-40)
-        .map((f) => `[turn ${f.turn}] ${f.text}`)
-        .join('; ')}`
-    );
+    factsText = `KEY FACTS (canon):\n${facts
+      .slice(-40)
+      .map((f) => `[turn ${f.turn}] ${f.text}`)
+      .join('; ')}`;
+    parts.push(factsText);
   }
   const memory = parts.join('\n\n') || '(memory is empty — this is the start of the story)';
 
   const mb: string[] = [];
+  // Для режима кэша: постоянные записи не меняются от хода к ходу, а сработавшие
+  // по ключам и найденные поиском — подбираются под текущий ход.
+  const mbLive: string[] = [];
   if (pick.constant.length) {
     mb.push(pick.constant.map((e) => renderEntry(e, numbers.get(e.id))).join('\n\n'));
   }
+  const mbConstant = mb.join('\n\n');
   if (pick.triggered.length) {
     mb.push(pick.triggered.map((t) => renderEntry(t.entry, numbers.get(t.entry.id))).join('\n\n'));
+    mbLive.push(mb[mb.length - 1]);
   }
   if (pick.constant.length || pick.triggered.length || pick.skipped.length) {
     logEvent(
@@ -680,14 +728,28 @@ async function buildMemoryPlan(
           .map((h) => `[turn ${h.turn}] ${h.text}`)
           .join('\n\n')}`
       );
+      mbLive.push(mb[mb.length - 1]);
     }
   }
   const memorybook = mb.length
     ? '== MEMORYBOOK (recalled past; already happened — keep consistent, never replay) ==\n' +
       mb.join('\n\n')
     : '';
-  return { memory, memorybook };
+  return {
+    memory,
+    memorybook,
+    memoryStable,
+    factsText,
+    memorybookStable: mbConstant
+      ? '== MEMORYBOOK (always-on entries; already happened — keep consistent, never replay) ==\n' + mbConstant
+      : '',
+    recalled: mbLive.join('\n\n'),
+  };
 }
+
+// Режим кэша: блоки, которые меняются от хода к ходу, — в живой блок после
+// истории. Персонажи, память и меморибук делятся на неизменное и живое сами.
+const LIVE_DYNAMICS = new Set<DynamicSource>(['lorebook', 'state', 'gamemaster', 'voice']);
 
 // КОРОТКИЕ НАПОМИНАНИЯ «НА ГЛУБИНЕ». Правила поведения лежат в начале системной
 // части — на длинной истории это примерно 3% от начала запроса, после них идут
@@ -833,7 +895,9 @@ function gameMasterBlock(state: RuntimeState, turnNow = 0): string {
 // Единый WORLD STATE (Batch 8): дата/время/локация, экономика (баланс+долг+прайс-гайд
 // +регулярные статьи), инвентарь и правила для управляющих битов времени/денег/вещей.
 // Показываем, если есть хоть одна из подсистем (финансы/телефон/инвентарь/дата).
-function worldStateBlock(project: Project, state: RuntimeState): string {
+// split (режим кэша): правила неизменны — их забирает начало запроса, а здесь
+// остаются только значения, которые меняются каждый ход.
+function worldStateBlock(project: Project, state: RuntimeState, split?: { rules: string }): string {
   const financeOn = !!project.finance;
   const phoneOn = !!project.phone?.enabled;
   const inv = state.inventory || [];
@@ -944,7 +1008,17 @@ function worldStateBlock(project: Project, state: RuntimeState): string {
       'Check the balance before a purchase. Cannot afford → no transaction; write the shortfall (declined card, no cash). Recurring bills may push the balance into debt.'
     );
   }
-  parts.push('RULES:\n- ' + rules.join('\n- '));
+  if (split) {
+    split.rules =
+      '== WORLD STATE RULES (the values — date, money, inventory — are in CURRENT WORLD STATE, after the story) ==\n- ' +
+      rules
+        .map((r) =>
+          r
+            .replace('This block is authoritative', 'CURRENT WORLD STATE is authoritative')
+            .replace('the hero owns exactly the list above', 'the hero owns exactly the inventory listed in CURRENT WORLD STATE')
+        )
+        .join('\n- ');
+  } else parts.push('RULES:\n- ' + rules.join('\n- '));
 
   return `== CURRENT WORLD STATE ==\n${parts.join('\n')}`;
 }
@@ -1065,6 +1139,14 @@ export async function buildRequest(
   // и то, что поставил тумблер выше, видно блокам ниже — как в Таверне.
   const ctx: MacroContext = { project, state, vars: new Map() };
   const onScreenIds = state.onScreen.map((s) => s.characterId);
+  // РЕЖИМ КЭША (галочка в подключении): начало запроса не меняется от хода к ходу,
+  // всё живое — одним блоком после истории (см. ai/connection.ts, cachePromptOn).
+  const cacheMode = cachePromptOn();
+  // Куски живого блока: вспомненное из памяти, персонажи «сейчас», живые блоки.
+  let liveFacts = '';
+  let liveRecalled = '';
+  let liveChars: string[] = [];
+  const liveBlocks: string[] = [];
 
   const recentText =
     state.history
@@ -1098,7 +1180,16 @@ export async function buildRequest(
     plot: () =>
       project.lore.plotOutline ? `== PLOT ARC ==\n${expandMacros(project.lore.plotOutline, ctx)}` : '',
     lorebook: () => `== ACTIVE LOREBOOK ENTRIES ==\n${lorebookText}`,
-    characters: () => `== WHO'S WHO (single roster: identity + card + current state) ==\n${whoIsWhoBlock(project, state, onScreenIds, ctx, mode, recentText)}`,
+    characters: () => {
+      if (!cacheMode)
+        return `== WHO'S WHO (single roster: identity + card + current state) ==\n${whoIsWhoBlock(project, state, onScreenIds, ctx, mode, recentText)}`;
+      const lv = { live: [] as string[] };
+      const sheets = whoIsWhoBlock(project, state, onScreenIds, ctx, mode, recentText, lv);
+      liveChars = lv.live;
+      return sheets
+        ? `== WHO'S WHO (character sheets; each person's current state is in CHARACTERS NOW, after the story) ==\n${sheets.replace(/^\n+/, '')}`
+        : '';
+    },
     manifest: () => `== ASSET MANIFEST ==\n${assetManifest(project)}`,
     state: () =>
       mode === 'rp'
@@ -1108,8 +1199,18 @@ export async function buildRequest(
             state.currentBackgroundId ?? 'null'
           })\nMusic mood: ${state.currentMusicMood ?? 'none'}`,
     voice: () => voiceSamplesText(project, state, onScreenIds, mode, recentText, ctx),
-    memory: async () => `== MEMORY ==\n${(await memoryPlan()).memory}`,
-    memorybook: async () => (await memoryPlan()).memorybook,
+    memory: async () => {
+      const plan = await memoryPlan();
+      if (!cacheMode) return `== MEMORY ==\n${plan.memory}`;
+      liveFacts = plan.factsText;
+      return `== MEMORY ==\n${plan.memoryStable}`;
+    },
+    memorybook: async () => {
+      const plan = await memoryPlan();
+      if (!cacheMode) return plan.memorybook;
+      liveRecalled = plan.recalled;
+      return plan.memorybookStable;
+    },
     gamemaster: () => gameMasterBlock(state, state.turnCount),
     // История вставляется как СООБЩЕНИЯ, а не текст: обработчик выше перехватывает
     // этот блок раньше и запоминает позицию. Заглушка нужна лишь для полноты типа.
@@ -1188,6 +1289,12 @@ export async function buildRequest(
       depthBlocks.push({ depth: block.injectDepth, msg: { role, content: text } });
       continue;
     }
+    // Режим кэша: блок, который меняется каждый ход, — в живой блок после истории,
+    // где бы он ни стоял в пресете.
+    if (cacheMode && block.dynamic && LIVE_DYNAMICS.has(block.dynamic)) {
+      liveBlocks.push(text);
+      continue;
+    }
     // ПОЛОЖЕНИЕ БЛОКА РЕШАЕТ, КУДА ОН УЙДЁТ. Раньше решала только роль: любой
     // system-блок улетал в системную часть, то есть в самое начало запроса, —
     // и опустить его ниже истории было НЕВОЗМОЖНО. Пользователь переставлял блок
@@ -1227,7 +1334,8 @@ export async function buildRequest(
     for (const k of missing) {
       const text = await dynamicContent[k]();
       if (text.trim()) {
-        systemParts.push(text);
+        if (cacheMode && LIVE_DYNAMICS.has(k)) liveBlocks.push(text);
+        else systemParts.push(text);
         count(DYN_LABEL[k], text);
       }
     }
@@ -1296,15 +1404,20 @@ export async function buildRequest(
   }
   // Реестр персонажей (patch character-registry) — идентичность по id + правило.
   // Единый WORLD STATE (Batch 8) — дата/деньги/долг/инвентарь + правила.
-  const worldCtx = worldStateBlock(project, state);
+  const worldSplit = cacheMode ? { rules: '' } : undefined;
+  const worldCtx = worldStateBlock(project, state, worldSplit);
   if (worldCtx) {
-    systemParts.push(worldCtx);
+    if (worldSplit?.rules) {
+      systemParts.push(worldSplit.rules);
+      count('Состояние мира (часы, деньги, вещи)', worldSplit.rules);
+    }
+    (cacheMode ? liveBlocks : systemParts).push(worldCtx);
     count('Состояние мира (часы, деньги, вещи)', worldCtx);
   }
   // Телефон-коммуникации (Batch 7) — только если расширение включено.
   const phoneCtx = phoneBlock(project, state);
   if (phoneCtx) {
-    systemParts.push(phoneCtx);
+    (cacheMode ? liveBlocks : systemParts).push(phoneCtx);
     count('Телефон', phoneCtx);
   }
 
@@ -1314,12 +1427,34 @@ export async function buildRequest(
   // отдельно поток сообщений, не понимая, что новее. Отсюда и откаты состояния —
   // модель принимала снапшот (срез на момент прошлой свёртки) за самое свежее.
   systemParts.push(
-    `=== CONTEXT ORDER ===\n` +
-      `Above: background — world, characters, memory (chapters oldest → newest; the snapshot is from the last memory fold). ` +
-      `Below: the recent story verbatim, newer than everything above; the last user message is the move to answer. ` +
-      `If recent messages contradict the background, the recent messages win: continue from them, never rewind.`
+    cacheMode
+      ? `=== CONTEXT ORDER ===\n` +
+          `Above: background — world, character sheets, memory (chapters oldest → newest; the snapshot is from the last memory fold). ` +
+          `Below: the recent story verbatim, newer than everything above. After it comes a CURRENT STATE block rebuilt every turn ` +
+          `(each character's state now, game master, world state; recalled memories in it are past events), then the move to answer. ` +
+          `If anything contradicts the recent messages, the recent messages win: continue from them, never rewind.`
+      : `=== CONTEXT ORDER ===\n` +
+          `Above: background — world, characters, memory (chapters oldest → newest; the snapshot is from the last memory fold). ` +
+          `Below: the recent story verbatim, newer than everything above; the last user message is the move to answer. ` +
+          `If recent messages contradict the background, the recent messages win: continue from them, never rewind.`
   );
   const system = systemParts.join('\n\n');
+
+  // ЖИВОЙ БЛОК (режим кэша): всё, что меняется от хода к ходу, — одним сообщением
+  // после истории, перед ходом игрока. Начало запроса до него не меняется.
+  const recalledText = [liveRecalled, liveFacts].filter(Boolean).join('\n\n');
+  if (recalledText) count('Память: вспомненное к ходу', recalledText);
+  if (liveChars.length) count('Персонажи: сейчас', liveChars.join('\n\n'));
+  const liveParts = [
+    recalledText &&
+      'RECALLED FROM MEMORY (past events relevant now; they already happened and are older than the recent story — keep consistent, never replay):\n' +
+        recalledText,
+    liveChars.length ? `== CHARACTERS NOW (each person's current state; their sheets are in WHO'S WHO above) ==\n${liveChars.join('\n\n')}` : '',
+    ...liveBlocks,
+  ].filter(Boolean);
+  const liveText = liveParts.length
+    ? `[CURRENT STATE — rebuilt every turn; newer than the background above. The recent story still wins on any conflict.]\n\n${liveParts.join('\n\n')}`
+    : '';
 
   // Живое окно истории. КЛЮЧЕВОЕ (фикс памяти): шлём ВСЮ ещё-не-свёрнутую историю,
   // а не только последние liveWindow ходов. Иначе между свёртками (summaryEveryN)
@@ -1387,7 +1522,7 @@ export async function buildRequest(
   // ТОЧНЫЙ СЧЁТ — до бюджета: словарь модели считает всё, что пойдёт в запрос, и
   // дальше estimateTokens отдаёт эти числа из кэша (см. ai/tokenCount.ts). Модели
   // без опубликованного словаря — по прикидке, подстроенной под счёт провайдера.
-  await prefetchTokens([system, ...presetMessages.map((m) => m.content), playerMove, ...tailTexts, ...window.map((m) => m.content)]);
+  await prefetchTokens([system, ...presetMessages.map((m) => m.content), playerMove, liveText, ...tailTexts, ...window.map((m) => m.content)]);
   function tailReserve(): number {
     return (
       900 + // «состояние сейчас», формат, каркас сводки, режим выбора, иллюстрации
@@ -1399,6 +1534,7 @@ export async function buildRequest(
     estimateTokens(system) +
     presetMessages.reduce((n, m) => n + estimateTokens(m.content), 0) +
     estimateTokens(playerMove) +
+    (liveText ? estimateTokens(liveText) + MSG_OVERHEAD : 0) +
     tailReserve(); // всё, что встанет после истории: заметки, записка, директивы хода
   // Минимум 6 ходов живой истории: при 2 ходах (как раньше) модель выглядела
   // амнезиком — «забывала», что было парой сообщений раньше, стоило системной
@@ -1510,16 +1646,19 @@ export async function buildRequest(
   // в переписке не может.
   const withMove: LlmMessage[] = [...messages];
   const ooc = expandMacros((state.oocNote || '').trim(), ctx);
+  let oocMsg: LlmMessage | null = null;
   if (ooc) {
-    withMove.push({
+    oocMsg = {
       role: 'user',
       content:
         '[OOC from the player to you, the narrator. Not in the story: nobody hears it; never answer or mention it. ' +
         'A binding condition for how you write this turn:]\n' +
         ooc,
-    });
+    };
+    withMove.push(oocMsg);
   }
-  withMove.push({ role: 'user', content: rx(playerMove, 'user') });
+  const moveMsg: LlmMessage = { role: 'user', content: rx(playerMove, 'user') };
+  withMove.push(moveMsg);
   // Вставки на глубину: блоки пресета с injectDepth и продвинутые блоки. Глубина
   // считается от ленты ДО вставок — иначе блок на глубине 0 сдвигал бы всё, что
   // вставлено на глубину 1, и порядок зависел бы от того, кто вставлен первым.
@@ -1534,6 +1673,9 @@ export async function buildRequest(
     base.forEach((m, i) => withMove.push(...at(base.length - i), m));
     withMove.push(...at(0));
   }
+  // Живой блок — сразу перед запиской OOC (или ходом), после вставок на глубину:
+  // глубина считается по ленте без него, как и раньше.
+  if (liveText) withMove.splice(withMove.indexOf(oocMsg ?? moveMsg), 0, { role: 'user', content: liveText });
 
   // ХВОСТ ПОСЛЕ ХОДА ИГРОКА — ОДНИМ сообщением. Раньше заметки, директива события,
   // реролл и ремайндер шли 2–4 ОТДЕЛЬНЫМИ user-сообщениями, и ход игрока оказывался
