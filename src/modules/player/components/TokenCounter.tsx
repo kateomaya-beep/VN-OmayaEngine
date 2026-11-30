@@ -6,6 +6,45 @@ import { isCalibrated, lastTurnUsage } from '../../../ai/tokenCalibration';
 import { activeTokenizer, TOKENIZER_LABEL } from '../../../ai/tokenCount';
 import { liveHistoryAllowance, liveHistoryTokens } from '../../../ai/memoryEngine';
 import { effectiveContextBudget } from '../../../ai/gatewayLimit';
+import { lastPrefixReport } from '../../../ai/cacheProbe';
+
+// Кэш провайдера: сколько прошлого хода прочитано из кэша и почему не больше.
+// Кэш берёт только НАЧАЛО запроса, совпавшее с прошлым до байта: всё, что
+// меняется от хода к ходу, обрывает его для всего, что стоит ниже.
+function CacheLine({ real }: { real: ReturnType<typeof lastTurnUsage> }) {
+  const p = lastPrefixReport();
+  if (!real && !p) return null;
+  const pct = p && p.totalChars ? Math.round((p.sharedChars / p.totalChars) * 100) : null;
+  const cachedPct = real?.cachedTokens && real.promptTokens ? Math.round((real.cachedTokens / real.promptTokens) * 100) : null;
+  return (
+    <div className="nf-cache-line rounded-lg bg-white/[0.04] px-2 py-1.5 space-y-0.5">
+      <div>
+        Кэш:{' '}
+        {cachedPct !== null ? (
+          <b className="text-emerald-300">{cachedPct}% прошлого хода прочитано из кэша</b>
+        ) : real ? (
+          <span>шлюз не сообщил о кэше — либо кэш не сработал, либо модель его не отдаёт</span>
+        ) : (
+          <span>—</span>
+        )}
+      </div>
+      {pct !== null && (
+        <div>
+          Начало запроса совпало с прошлым ходом на <b className="text-gray-200">{pct}%</b>
+          {pct >= 95 ? ' — кэшу есть где развернуться.' : ''}
+        </div>
+      )}
+      {p?.where && (
+        <div className={p.tail ? 'text-gray-500' : 'text-amber-300/90'}>
+          Расходится: {p.where}. Было «{p.before}…», стало «{p.after}…».{' '}
+          {p.tail
+            ? 'Это хвост истории: служебные вставки прошлого хода в нём уже не нужны — так и должно быть.'
+            : 'Всё ниже этого места из кэша не берётся.'}
+        </div>
+      )}
+    </div>
+  );
+}
 
 // Живой счётчик токенов/контекста (см. CR v2 §J) — пересчитывается после каждого
 // хода (не на каждый рендер), чтобы не грузить лишний раз. По нажатию — состав
@@ -94,6 +133,7 @@ export function TokenCounter({ project, state }: { project: Project; state: Runt
             ) : (
               <div>Счёт провайдера появится после хода (если шлюз его отдаёт).</div>
             )}
+            <CacheLine real={real} />
             {gw && (
               <div className="text-amber-300/90">
                 Ваш шлюз считает токены по-своему — в {data.factor.toFixed(2)} раза больше словаря модели (узнали

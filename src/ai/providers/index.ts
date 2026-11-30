@@ -1,3 +1,4 @@
+import { probePrefix } from '../cacheProbe';
 import { repairChunkBreaks } from '../chunkSeams';
 import { noteActiveModel, parseUsage, recordUsage } from '../tokenCalibration';
 import type { LlmMessage, ApiConnection } from '../../shared/types';
@@ -856,6 +857,8 @@ const openAiCompatible: Provider = {
     const target = targetKey(base, model);
     let prefill = req.prefill?.trim() && !noPrefillTargets.has(target) ? req.prefill : '';
     if (prefill) messages.push({ role: 'assistant', content: prefill });
+    // Ход рассказчика: насколько начало запроса совпало с прошлым (для кэша).
+    if (req.reportCut) probePrefix(model, messages);
     // Ступень размышления — уже пригодная для этой модели (см. effortFor).
     const effort = effortFor(target, req.reasoningEffort);
     const body: Record<string, unknown> = {
@@ -1077,6 +1080,7 @@ const openAiCompatible: Provider = {
     const target = targetKey(base, model);
     const prefill = req.prefill?.trim() && !noPrefillTargets.has(target) ? req.prefill : '';
     if (prefill) messages.push({ role: 'assistant', content: prefill });
+    if (req.reportCut) probePrefix(model, messages);
     // Та же поправка ступени, что и в обычном пути: «всегда думающая» модель
     // отвергла бы 'none'/'medium', а откат на обычный запрос стоил бы лишнего
     // круга. Один раз узнав про модель (в complete), дальше шлём сразу верное.

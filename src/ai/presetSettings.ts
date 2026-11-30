@@ -147,6 +147,8 @@ export interface PresetSettings {
   /** Отметка, что liveWindow уже в новом смысле (дефолт 3, а не 12). */
   liveWindowV2?: boolean;
   contextBudget: number;
+  /** Разовая миграция старых дефолтов бюджета уже прошла (см. normalize). */
+  budgetV2?: boolean;
   turnLength: { min: number; max: number };
   choiceMinGap: number; // 0 = без ограничения
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'max';
@@ -196,6 +198,7 @@ function defaults(): PresetSettings {
     disableNativeThinking: false,
     liveWindow: 3,
     liveWindowV2: true,
+    budgetV2: true,
     // Бюджет контекста ЖЁСТКО ограничивает запрос (см. promptBuilder), а не только
     // красит счётчик. Он же задаёт, сколько истории живёт дословно: память
     // сворачивается, когда живая история перестаёт помещаться в свою долю бюджета.
@@ -293,11 +296,15 @@ function load(): PresetSettings {
       // съедает место и сбивает кэш провайдера. Свои 12 после этого — ставятся заново.
       liveWindow: v.liveWindowV2 ? num(v.liveWindow, d.liveWindow) : num(v.liveWindow, 12) === 12 ? d.liveWindow : num(v.liveWindow, d.liveWindow),
       liveWindowV2: true,
-      // Прежние дефолты (8000, 24000, 40000) считаем «пользователь не настраивал» и
-      // поднимаем до нового: на них живая история была заметно короче.
-      contextBudget: [8000, 24000, 40000].includes(num(v.contextBudget, d.contextBudget))
-        ? d.contextBudget
-        : num(v.contextBudget, d.contextBudget),
+      // Прежние дефолты (8000, 24000, 40000) когда-то считались «пользователь не
+      // настраивал» и поднимались до нового. Только ОДИН раз (budgetV2): иначе
+      // осознанно выбранные 24 000 или 40 000 молча откатывались на 80 000 при
+      // каждой загрузке.
+      contextBudget:
+        !v.budgetV2 && [8000, 24000, 40000].includes(num(v.contextBudget, d.contextBudget))
+          ? d.contextBudget
+          : num(v.contextBudget, d.contextBudget),
+      budgetV2: true,
       turnLength: v.turnLength ? normalizeTurnLength(v.turnLength) : d.turnLength,
       choiceMinGap: Math.max(0, Math.min(20, Math.round(num(v.choiceMinGap, 0)))),
       // Ключа нет (настройки сохранены до появления дефолта) — берём 'none', а не
