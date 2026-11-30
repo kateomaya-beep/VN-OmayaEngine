@@ -152,6 +152,9 @@ export interface PresetSettings {
   turnLength: { min: number; max: number };
   choiceMinGap: number; // 0 = без ограничения
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'max';
+  /** Выбрано «Авто» — ступень не шлём. Отдельной меткой: пустое поле при загрузке
+   *  означает «настройки старее дефолта» и превращается в 'none'. */
+  reasoningAuto?: boolean;
   /** Потолок ответа (max_tokens). 0 / нет — авто: по длине хода с запасом на размышление. */
   maxOutputTokens?: number;
   guidedThinking: boolean;
@@ -310,9 +313,14 @@ function load(): PresetSettings {
       // Ключа нет (настройки сохранены до появления дефолта) — берём 'none', а не
       // undefined: undefined означает «не слать параметр», и на всегда думающих
       // моделях это самый медленный из возможных режимов.
-      reasoningEffort: ['none', 'low', 'medium', 'high', 'max'].includes(v.reasoningEffort)
-        ? v.reasoningEffort
-        : d.reasoningEffort,
+      // …кроме явно выбранного «Авто»: раньше оно не переживало перезагрузку и молча
+      // становилось «Выкл».
+      reasoningEffort: v.reasoningAuto
+        ? undefined
+        : ['none', 'low', 'medium', 'high', 'max'].includes(v.reasoningEffort)
+          ? v.reasoningEffort
+          : d.reasoningEffort,
+      reasoningAuto: v.reasoningAuto ? true : undefined,
       guidedThinking: !!v.guidedThinking,
       maxOutputTokens: typeof v.maxOutputTokens === 'number' && v.maxOutputTokens >= 256 ? Math.round(v.maxOutputTokens) : undefined,
       // План размышления: если лежит РОВНО прежний дефолт — автор его не писал, он
@@ -357,6 +365,7 @@ const LOCAL_DEFAULTS: Partial<PresetSettings> = {
   prefill: undefined,
   showStateInfobox: false,
   reasoningEffort: 'none',
+  reasoningAuto: undefined,
   promptProcessing: 'semi',
 };
 
@@ -392,6 +401,7 @@ const DEEPSEEK_DEFAULTS: Partial<PresetSettings> = {
   // что была на момент переключения профиля, и правки чек-листа до неё не доехали бы.
   thinkingPlan: undefined,
   reasoningEffort: 'none',
+  reasoningAuto: undefined,
 };
 
 const UNIVERSAL_DEFAULTS: Partial<PresetSettings> = {

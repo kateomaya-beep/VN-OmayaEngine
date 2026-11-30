@@ -737,17 +737,18 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
           <div className="sm:col-span-2">
             <label className="label">Глубина размышления модели (reasoning)</label>
             {cfg.guidedThinking && (
-              <p className="text-xs text-amber-300 mb-1 nf-effort-guided">
-                Сейчас включено «Управляемое размышление» (ниже) — пока оно стоит, модели всегда уходит «Выкл»
-                (у моделей, где выключить нельзя, — самая низкая ступень). Выбор в этом списке не действует.
+              <p className="text-xs text-gray-400 mb-1 nf-effort-guided">
+                «Управляемое размышление» (ниже) на эту ступень не влияет: уходит ровно то, что выбрано здесь.
               </p>
             )}
             <select
               className="input !py-1 nf-effort-select"
-              disabled={!!cfg.guidedThinking}
               value={cfg.reasoningEffort ?? ''}
               onChange={(e) =>
-                patch({ reasoningEffort: (e.target.value || undefined) as PresetSettings['reasoningEffort'] })
+                patch({
+                  reasoningEffort: (e.target.value || undefined) as PresetSettings['reasoningEffort'],
+                  reasoningAuto: e.target.value ? undefined : true,
+                })
               }
             >
               <option value="">Авто (как у провайдера)</option>
@@ -1069,13 +1070,12 @@ function GuidedThinkingField({
       </label>
       <p className="text-xs text-gray-500 mt-1">
         Перед ответом модель проходит чек-лист в тегах <code>&lt;thinking&gt;</code> (через префилл),
-        затем сразу пишет сцену. Родной reasoning при этом принудительно выключается — обычно так
-        заметно быстрее «думающих» моделей. У GLM-5.x, Kimi и R1 движок сперва пробует выключить
-        думалку через провайдера; получилось — работает этот план. Если провайдер не даёт (официальные
-        API GLM-5.3 и Kimi K3), тегов и префилла не будет: в их собственное размышление уйдёт{' '}
-        <b>короткая</b> версия плана с лимитом слов и запретом писать черновик сцены — полный они
-        расписывали бы минутами. Свой план, если вы его задали, уходит вместо короткого — с тем же
-        лимитом.
+        затем сразу пишет сцену. Глубину родного размышления (reasoning) это <b>не трогает</b> — она
+        задаётся списком «Глубина размышления модели» выше, отдельно. У моделей, которые думают всегда
+        (Gemini 3 и 4, GLM-5.x, Kimi, R1), тегов и префилла не будет: чек-лист уходит в их собственное
+        размышление. Многословным GLM-5.x и Kimi — <b>короткая</b> версия плана с лимитом слов и запретом
+        писать черновик сцены (полный они расписывали бы минутами); свой план, если вы его задали, уходит
+        вместо короткого — с тем же лимитом.
       </p>
       {on && (
         <>

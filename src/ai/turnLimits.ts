@@ -19,7 +19,7 @@ export function turnMaxTokens(
   // Слово русской прозы — около трёх токенов у популярных токенайзеров; к прозе —
   // служебная сводка/JSON-обвязка хода.
   const perWord = ps.narrativeLanguage === 'en' ? 1.8 : 3;
-  const sentEffort = ps.guidedThinking ? 'none' : ps.reasoningEffort;
+  const sentEffort = ps.reasoningEffort;
   const nativeThinks = sentEffort !== 'none' || modelAlwaysThinks();
   const auto = Math.min(
     16000,
