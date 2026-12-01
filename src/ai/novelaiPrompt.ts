@@ -177,7 +177,15 @@ export function ensureAppearance(prompt: string, tags: string): string {
   const slots = new Set(tagList.map((t) => appearanceSlot(bareTag(t))).filter(Boolean));
   const parts = p.split(',').map((t) => t.trim()).filter(Boolean);
   const subject = parts.find((t) => SUBJECT.test(bareTag(t))) || tagSubject;
-  const rest = parts.filter((t) => {
+  // «black-haired man», «blue-eyed» — та же внешность словами: при своих тегах
+  // волос и глаз эти слова убираем, остальное в куске оставляем.
+  const cleaned = parts.map((t) => {
+    let x = t;
+    if (slots.has('hair-color')) x = x.replace(/\b[\w-]+-haired\b\s*/gi, '');
+    if (slots.has('eye-color')) x = x.replace(/\b[\w-]+-eyed\b\s*/gi, '');
+    return x.trim();
+  }).filter(Boolean);
+  const rest = cleaned.filter((t) => {
     // Кусок группы с весом («1.2::a, b::») или скобок — не выкидываем: сломали бы синтаксис.
     if (/::/.test(t) || (t.match(/[{[(]/g) || []).length !== (t.match(/[}\])]/g) || []).length) return true;
     const b = bareTag(t);

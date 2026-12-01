@@ -10,6 +10,7 @@ import { withPreset } from './presetPassThrough';
 import { imageGenFor } from './imageConnection';
 import { joinNaiPrompt, naiMaxCharacters, naiModel, splitNaiPrompt } from './novelai';
 import { effectiveImageModel } from './imageProvider';
+import { logEvent } from '../shared/logStore';
 import { appearanceTagsOf, customRefPeople, ensureAppearance, matchBySubject } from './novelaiPrompt';
 import { BUILTIN_EXT_BLOCKS } from './extBlocksBuiltin';
 
@@ -260,7 +261,12 @@ function peopleNote(project: Project, ig: ImageGenConfig, people: Person[], only
   const lines = people.map((p) => {
     const tags = ig.providerKind === 'novelai' ? appearanceTagsOf(nai, p) : '';
     const look = describePerson(p).slice(0, 500);
-    return `- ${p.name}${p.aliases.length ? ` (also: ${p.aliases.slice(0, 3).join(', ')})` : ''}${tags ? `\n  appearance tags (copy verbatim into this person's section): ${tags}` : ''}${look ? `\n  appearance: ${look}` : ''}`;
+    // С тегами внешности — внешность модели не пишем вовсе: она её додумывала
+    // («black hair» у рыжего) и эта версия перебивала и теги, и картинку-реф.
+    // Пусть назовёт человека — по имени движок узнает раздел и вставит теги сам.
+    if (tags)
+      return `- ${p.name}${p.aliases.length ? ` (also: ${p.aliases.slice(0, 3).join(', ')})` : ''}: write "${tags.split(',')[0].trim()}, ${p.name}" at the start of their section and do NOT describe their hair, eyes, skin, face or body — the engine inserts their exact appearance tags`;
+    return `- ${p.name}${p.aliases.length ? ` (also: ${p.aliases.slice(0, 3).join(', ')})` : ''}${look ? `\n  appearance: ${look}` : ''}`;
   });
   void project;
   // Справка, а не состав кадра: раньше список «кто может быть в кадре» модель
@@ -290,7 +296,9 @@ export function blockMessages(
     if (c.type === 'last_messages') text = lastMessages(state, c, opts.recent);
     else if (c.type === 'previous_block') {
       const n = Math.max(1, Number(c.block_count) || 1);
-      text = outputs.slice(-n).join('\n\n');
+      // Сохранённые раньше выводы могли нести ошибку модели во внешности — правим
+      // их тем же способом, что и новый промпт, прежде чем показать блоку.
+      text = outputs.slice(-n).map((o) => fixStoredOutput(o, block, ig, people)).join('\n\n');
       if (text) text = `Your previous output for this block (keep continuity — clothing, injuries, positions — where still valid):\n${text}`;
     } else if (c.type === 'text') text = expandMacros(String(c.text || ''), ctx);
     if (!text.trim()) continue;
@@ -316,6 +324,21 @@ export function blockMessages(
 
 const decodeEntities = (s: string) =>
   s.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
+function fixStoredOutput(o: string, block: ExtBlock, ig: ImageGenConfig, people: Person[]): string {
+  if (block.target !== 'nai' || ig.providerKind !== 'novelai' || !people.length) return o;
+  const pb = parseBlockOutput(o);
+  if (!pb.prompt) return o;
+  const r = withAppearanceBySegment(pb.prompt, people, ig);
+  return r.prompt !== pb.prompt ? withPromptInOutput(o, r.prompt, pb.aspect, pb.size) : o;
+}
+
+/** Подменить промпт в выводе блока (data-iig-instruction), остальное как было. */
+export function withPromptInOutput(output: string, prompt: string, aspect?: string, size?: string): string {
+  const json = JSON.stringify({ prompt, ...(aspect ? { aspect_ratio: aspect } : {}), ...(size ? { image_size: size } : {}) }).replace(/'/g, '&#39;');
+  const re = /data-iig-instruction\s*=\s*(?:'[\s\S]*?'(?=\s*(?:src|\/?>|\n))|"[\s\S]*?"(?=\s*(?:src|\/?>|\n)))/i;
+  return re.test(output) ? output.replace(re, () => `data-iig-instruction='${json}'`) : output;
+}
 
 /** Ответ блока → промпт и кадр. */
 export function parseBlockOutput(raw: string): { prompt: string; aspect?: ImageAspectRatio; size?: string; output: string } {
@@ -370,11 +393,25 @@ export function withAppearanceBySegment(prompt: string, people: Person[], ig: Im
   });
   // Раздел без имени — по girl/boy, если в кадре такой один.
   const matched = matchBySubject(sp.characters, byName, people, nai);
-  const chars = sp.characters.map((seg, i) => {
+  const chars = sp.characters.map((seg0, i) => {
+    let seg = seg0;
     const who = matched[i];
-    if (!who) return seg;
+    if (!who) {
+      if (people.some((p) => appearanceTagsOf(nai, p)))
+        logEvent('warn', 'image', `Раздел «${seg.slice(0, 60)}» не узнан ни как один из людей кадра — теги внешности в него не подставлены.`);
+      return seg;
+    }
     if (!cast.includes(who.name)) cast.push(who.name);
     const tags = appearanceTagsOf(nai, who);
+    // Имя было нужно только чтобы узнать раздел: художнику оно ни к чему (у V4.5
+    // кириллица в промпте ещё и мусорит), внешность скажут теги.
+    if (tags) {
+      const names = new Set([who.name, ...who.aliases].map((n) => normName(n.trim())).filter(Boolean));
+      seg = seg
+        .split(',')
+        .filter((t) => !names.has(normName(t.trim())))
+        .join(',');
+    }
     // «Text:» раздела — его конец: теги внешности ставим до него.
     const at = seg.search(/\bText:/);
     const head = at >= 0 ? seg.slice(0, at).replace(/[\s,.]+$/, '') : seg;
@@ -433,7 +470,9 @@ export async function runExtBlock(project: Project, state: RuntimeState, block: 
     prompt,
     aspectRatio: parsed.aspect,
     cast: castOf(project, state, people, prompt, stripStateBlock(recent), named),
-    output: parsed.output,
+    // В «прошлый вывод» блока — уже исправленный промпт: сырой тянул ошибку модели
+    // («black hair» у рыжего) в каждую следующую картинку — «держи преемственность».
+    output: prompt !== parsed.prompt ? withPromptInOutput(parsed.output, prompt, parsed.aspect, parsed.size) : parsed.output,
   };
 }
 
