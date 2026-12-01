@@ -10,7 +10,7 @@ import { withPreset } from './presetPassThrough';
 import { imageGenFor } from './imageConnection';
 import { joinNaiPrompt, naiMaxCharacters, naiModel, splitNaiPrompt } from './novelai';
 import { effectiveImageModel } from './imageProvider';
-import { appearanceTagsOf, ensureAppearance } from './novelaiPrompt';
+import { appearanceTagsOf, customRefPeople, ensureAppearance, matchBySubject } from './novelaiPrompt';
 import { BUILTIN_EXT_BLOCKS } from './extBlocksBuiltin';
 
 // ВНЕШНИЕ БЛОКИ (extBlocks из SillyTavern) — режимы картинки. Блок — это
@@ -364,9 +364,14 @@ export function withAppearanceBySegment(prompt: string, people: Person[], ig: Im
   const nai = ig.nai ?? defaultNaiConfig();
   const sp = splitNaiPrompt(prompt);
   const cast: string[] = [];
-  const chars = sp.characters.map((seg) => {
+  const byName = sp.characters.map((seg) => {
     const low = normName(seg);
-    const who = people.find((p) => [p.name, ...p.aliases].some((n) => n && n.length > 1 && (low.includes(normName(n)) || nameHit(n, seg))));
+    return people.find((p) => [p.name, ...p.aliases].some((n) => n && n.length > 1 && (low.includes(normName(n)) || nameHit(n, seg))));
+  });
+  // Раздел без имени — по girl/boy, если в кадре такой один.
+  const matched = matchBySubject(sp.characters, byName, people, nai);
+  const chars = sp.characters.map((seg, i) => {
+    const who = matched[i];
     if (!who) return seg;
     if (!cast.includes(who.name)) cast.push(who.name);
     const tags = appearanceTagsOf(nai, who);
@@ -398,7 +403,10 @@ export async function runExtBlock(project: Project, state: RuntimeState, block: 
   // В справку — только те, кто назван в тексте момента (или выбран руками). Кто
   // просто числится на локации, блоку не нужен: в Таверне он видит лишь последние
   // сообщения, {{persona}} и {{description}}.
-  const people = manual ? candidates : mentionedIn(candidates, momentText(state, block, opts));
+  const moment = momentText(state, block, opts);
+  const inMoment = manual ? candidates : mentionedIn(candidates, moment);
+  // «Свои рефы» (кого нет в истории) — тоже люди кадра, если названы в моменте.
+  const people = manual ? candidates : [...inMoment, ...customRefPeople(ig, moment, inMoment)];
   const outputs = ig.blockOutputs?.[block.id] || [];
   const { system, messages } = blockMessages(project, state, block, outputs, opts, people);
   const raw = await studioCompletion(

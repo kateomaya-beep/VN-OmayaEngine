@@ -1,4 +1,4 @@
-import type { ImageAspectRatio, NaiImageConfig, Project, RuntimeState } from '../shared/types';
+import type { ImageAspectRatio, ImageGenConfig, NaiImageConfig, Project, RuntimeState } from '../shared/types';
 import { IMAGE_ASPECT_RATIOS, defaultNaiConfig } from '../shared/types';
 import { studioCompletion } from './studioConnection';
 import { withPreset } from './presetPassThrough';
@@ -123,20 +123,117 @@ export function appearanceTagsOf(nai: NaiImageConfig, person: Person | null | un
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').replace(/[,\s]+$/, '').trim();
 
+// ── Теги внешности в разделе персонажа ──────────────────────────────────────
+// Голое имя тега без веса NovelAI («1.2::black hair::», «{black hair}», «[x]»).
+const bareTag = (t: string) =>
+  t
+    .trim()
+    .replace(/^-?\d+(\.\d+)?::\s*/, '')
+    .replace(/\s*::$/, '')
+    .replace(/^[{[(]+|[}\])]+$/g, '')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .trim();
+
+const HAIR_LENGTH = /^(very short|short|medium|long|very long|absurdly long) hair$/;
+const HAIR_NOT_COLOR = /^(very short|short|medium|long|very long|absurdly long|messy|wavy|curly|straight|spiked|slicked back|swept|parted|wet|floating|flowing|hair|bob|hime cut|ahoge|tied|untied|braided|single braid) hair$|^(hair (ornament|bun|bow|ribbon|over one eye|between eyes|flower|clip|intakes|up|down))$/;
+const COLORS =
+  '(black|blue|brown|green|grey|gray|red|yellow|purple|violet|pink|orange|aqua|amber|golden|gold|silver|white|hazel|teal|crimson|light brown|dark brown|light blue|dark blue|light green|dark green|light purple)';
+const EYE_COLOR = new RegExp(`^${COLORS} eyes$|^heterochromia$`);
+const SKIN = /^(dark|pale|tan|tanned|brown|black|white|light|olive|grey|gray|blue|green|red) skin$|^dark-skinned (male|female)$/;
+
+// К какому признаку внешности относится тег: два значения одного признака
+// (чёрные и светлые волосы) в одном персонаже — противоречие, NovelAI рисует
+// то так, то эдак.
+function appearanceSlot(t: string): string | null {
+  if (HAIR_LENGTH.test(t)) return 'hair-length';
+  if (/ hair$/.test(t) && !HAIR_NOT_COLOR.test(t)) return 'hair-color';
+  if (EYE_COLOR.test(t)) return 'eye-color';
+  if (SKIN.test(t)) return 'skin';
+  return null;
+}
+
 /**
- * Теги внешности — дословно в промпт персонажа. Модель воркера их обычно
- * переписывает сама, но «обычно» мало: одно потерянное «scar over eye» — и дизайн
- * поплыл. Нет их в промпте — ставим сразу за girl/boy/other.
+ * Теги внешности — в раздел персонажа ЦЕЛИКОМ, каждый кадр. Раньше проверялись
+ * только первые три тега: модель копировала начало, теряла бороду и цвет глаз —
+ * и проверка считала, что всё на месте. И своё описание модели оставалось рядом:
+ * «black hair, brown eyes» из тегов плюс её «blonde hair, blue eyes» — NovelAI
+ * получал противоречие и каждый раз рисовал другого человека.
+ * Теперь: girl/boy/other первым, за ним все теги внешности, дальше то, что
+ * модель написала про позу и момент, без её версий тех же признаков.
  */
 export function ensureAppearance(prompt: string, tags: string): string {
-  if (!tags) return prompt.trim();
-  const p = prompt.trim();
-  // Проверяем по первым тегам: модель могла переставить хвост, но не начало.
-  const head = tags.split(',').map((t) => norm(t)).filter(Boolean).slice(0, 3);
-  if (head.every((t) => norm(p).includes(t))) return p;
-  const m = /^(girl|boy|other)\s*,\s*/i.exec(p);
-  const tagsNoSubject = tags.replace(/^(girl|boy|other)\s*,\s*/i, '');
-  return m ? `${m[0]}${tagsNoSubject}, ${p.slice(m[0].length)}` : `${tags}, ${p}`;
+  const full = prompt.trim();
+  if (!tags?.trim()) return full;
+  // «Text:» — надпись в кадре, её не разбираем на теги и не трогаем.
+  const at = full.search(/\bText:/);
+  const p = at >= 0 ? full.slice(0, at).replace(/[\s,.]+$/, '') : full;
+  const textTail = at >= 0 ? `. ${full.slice(at).trim()}` : '';
+  const SUBJECT = /^(girl|boy|other)$/;
+  const tagList = tags.split(',').map((t) => t.trim()).filter(Boolean);
+  const tagBare = new Set(tagList.map(bareTag));
+  const tagSubject = tagList.find((t) => SUBJECT.test(bareTag(t)));
+  const slots = new Set(tagList.map((t) => appearanceSlot(bareTag(t))).filter(Boolean));
+  const parts = p.split(',').map((t) => t.trim()).filter(Boolean);
+  const subject = parts.find((t) => SUBJECT.test(bareTag(t))) || tagSubject;
+  const rest = parts.filter((t) => {
+    // Кусок группы с весом («1.2::a, b::») или скобок — не выкидываем: сломали бы синтаксис.
+    if (/::/.test(t) || (t.match(/[{[(]/g) || []).length !== (t.match(/[}\])]/g) || []).length) return true;
+    const b = bareTag(t);
+    if (SUBJECT.test(b)) return false;
+    if (tagBare.has(b)) return false; // уже есть в тегах внешности
+    const slot = appearanceSlot(b);
+    return !(slot && slots.has(slot)); // своя версия того же признака
+  });
+  const appearance = tagList.filter((t) => !SUBJECT.test(bareTag(t)));
+  return [subject, ...appearance, ...rest].filter(Boolean).join(', ') + textTail;
+}
+
+const customNorm = (x: string) => x.toLowerCase().replace(/ё/g, 'е').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * «Свои рефы» (персонажи, которых нет в истории: из аниме, фильма) — как люди
+ * кадра, если названы в тексте. Без этого их теги внешности не доезжали до
+ * промпта: картинка-реф уходила, а текстовая часть — нет.
+ */
+export function customRefPeople(ig: ImageGenConfig, text: string, known: Person[] = []): Person[] {
+  const hay = customNorm(text);
+  const out: Person[] = [];
+  for (const c of ig.customRefs || []) {
+    const names = [c.name, ...c.aliases].map(customNorm).filter((n) => n.length > 1);
+    if (known.some((p) => p.ids.includes(c.id) || [p.name, ...p.aliases].some((n) => names.includes(customNorm(n))))) continue;
+    const hit = names.some((n) => new RegExp(`(^|[^\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'iu').test(hay));
+    if (hit) out.push({ id: c.id, ids: [c.id], name: c.name, aliases: c.aliases, isHero: false });
+  }
+  return out;
+}
+
+/**
+ * Разделы «|» без имени: модель часто пишет «boy, tall man, smirk» вместо имени,
+ * и узнать, чей это раздел, было не по чему — теги внешности не подставлялись.
+ * Если в кадре ровно один неопознанный мужчина (по тегам «boy») и ровно один
+ * такой раздел — это он. Так же для girl и other.
+ */
+export function matchBySubject(segs: string[], who: (Person | undefined)[], people: Person[], nai: NaiImageConfig): (Person | undefined)[] {
+  const out = [...who];
+  const used = new Set(out.filter(Boolean).map((p) => p!.id));
+  const segSubject = (seg: string) => /^\s*(girl|boy|other)\b/i.exec(seg)?.[1].toLowerCase() ?? null;
+  for (const g of ['girl', 'boy', 'other']) {
+    const idx = segs.map((_, i) => i).filter((i) => !out[i] && segSubject(segs[i]) === g);
+    const cands = people.filter((p) => !used.has(p.id) && subjectOfTags(appearanceTagsOf(nai, p)) === g);
+    if (idx.length === 1 && cands.length === 1) {
+      out[idx[0]] = cands[0];
+      used.add(cands[0].id);
+    }
+  }
+  return out;
+}
+
+/** girl / boy / other из тегов внешности — чтобы узнать раздел без имени. */
+export function subjectOfTags(tags: string): string | null {
+  const m = /^\s*(girl|boy|other)\b/i.exec(tags || '');
+  return m ? m[1].toLowerCase() : null;
 }
 
 function peopleList(project: Project, state: RuntimeState, opts: NaiComposeOpts, recent: string): Person[] {
@@ -176,7 +273,10 @@ export async function composeNaiPrompt(
       .join(' ')
       .slice(0, 1500) ||
     state.history.slice(-1).map((m) => m.content).join(' ').slice(0, 1500);
-  const people = peopleList(project, state, opts, recent).filter((p) => !manual || p.ids.some((id) => manual.includes(id)));
+  const listed = peopleList(project, state, opts, recent);
+  const people = [...listed, ...customRefPeople(ig, `${opts.moment ?? ''}\n${recent}`, listed)].filter(
+    (p) => !manual || p.ids.some((id) => manual.includes(id))
+  );
 
   const lines = people.map((p) => {
     const tags = appearanceTagsOf(nai, p);
@@ -236,9 +336,14 @@ export function parseNaiWorker(
     ? data.characters.filter((c: any) => c && typeof c.prompt === 'string' && c.prompt.trim())
     : [];
   const cast: string[] = [];
-  const segments = chars.slice(0, max || 0).map((c) => {
-    const person = people.find((p) => nameHit(p.name, String(c.name || '')) || p.aliases.some((a) => nameHit(a, String(c.name || ''))));
-    if (c.name) cast.push(person?.name ?? String(c.name));
+  const shown = chars.slice(0, max || 0);
+  const byName = shown.map((c) =>
+    people.find((p) => nameHit(p.name, String(c.name || '')) || p.aliases.some((a) => nameHit(a, String(c.name || ''))))
+  );
+  const matched = matchBySubject(shown.map((c) => normalizeCharacterPrompt(c.prompt)), byName, people, nai);
+  const segments = shown.map((c, i) => {
+    const person = matched[i];
+    if (c.name || person) cast.push(person?.name ?? String(c.name));
     // «|» внутри промпта персонажа сломал бы разбор на части.
     // Сначала girl/boy/other первым (модель могла написать «1boy»), потом теги внешности за ним.
     return ensureAppearance(normalizeCharacterPrompt(c.prompt), appearanceTagsOf(nai, person)).replace(/\|/g, '/');
