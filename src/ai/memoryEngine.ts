@@ -75,6 +75,11 @@ const HYSTERESIS = 0.6;
 const FAIL_BACKOFF_TURNS = 3;
 let lastFailedTurn = -1e9;
 /** Ход последней неудачной свёртки (для индикатора здоровья памяти); null — не было. */
+/** Ручная свёртка («Свернуть сейчас») не ждёт пару ходов после неудачи. */
+export function resetFoldBackoff(): void {
+  lastFailedTurn = -1e9;
+}
+
 export function lastFoldFailureTurn(): number | null {
   return lastFailedTurn > 0 ? lastFailedTurn : null;
 }

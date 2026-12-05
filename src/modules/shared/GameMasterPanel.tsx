@@ -23,6 +23,7 @@ import { useChapterJob, runChapterJob } from '../player/chapterJob';
 import { getPresetSettings } from '../../ai/presetSettings';
 import { estimateTokens } from '../../shared/utils';
 import { TokenBadge } from '../../shared/TokenBadge';
+import { FoldRouteBox } from './FoldNow';
 
 // Game Master (вдохновлено Horae): динамическое состояние мира — персонажи с
 // автозаполнением по контексту («волшебная палочка»), события=меморибук, сетка
@@ -934,6 +935,8 @@ function SummaryTab({ project, onPatch, L }: { project?: Project | null; onPatch
       <p className="text-xs text-gray-500">
         {L('Вместо раздутого контекста — свёртки: каждая пишет главу в меморибук и обновляет снапшот «где мы сейчас». Главы больше не пережимаются.', 'Instead of a bloated context — folds: each writes a chapter into the memorybook and refreshes the "where we are now" snapshot. Chapters are never re-compressed.')}
       </p>
+
+      {project && s.state && <FoldRouteBox project={project} onPatch={onPatch} />}
 
       {project && s.state && <MemoryStatus project={project} L={L} />}
 

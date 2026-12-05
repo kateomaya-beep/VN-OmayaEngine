@@ -33,7 +33,7 @@ import { playMusic, playSfx, toggleMute } from './audio';
 import { parseSlash, SLASH_HELP } from './slashCommands';
 import { logEvent } from '../../shared/logStore';
 import { pushToast } from '../../shared/toast';
-import { parseArchivedTranscript, maybeCompress, applyFold } from '../../ai/memoryEngine';
+import { parseArchivedTranscript, maybeCompress, applyFold, lastFoldFailureTurn, resetFoldBackoff } from '../../ai/memoryEngine';
 import { archiveRanges } from '../../ai/chapters';
 import { uid } from '../../shared/utils';
 import { branchState, withMessageIds, type BranchResult } from '../../ai/branching';
@@ -226,6 +226,8 @@ interface PlayerStore {
   // key — своя ячейка (иллюстрация по просьбе к сообщению), recent — текст, по
   // которому рисовать (по умолчанию — последний ответ).
   drawIllustration: (caption: string, opts?: { prompt?: string; key?: string; recent?: string }) => Promise<void>;
+  /** Свернуть память сейчас (кнопка): сразу, даже если прошлая свёртка не удалась. */
+  foldMemoryNow: () => Promise<FoldOutcome>;
   removeIllustration: (caption: string, key?: string) => Promise<void>;
   illustrationToGallery: (caption: string, key?: string) => Promise<void>;
 }
@@ -369,17 +371,24 @@ let inFlight: InFlight | null = null;
 // Флаг не даёт запустить вторую свёртку поверх идущей.
 let compressing = false;
 
+export type FoldOutcome =
+  | { status: 'folded'; count: number }
+  | { status: 'nothing' }
+  | { status: 'failed' }
+  | { status: 'busy' };
+
 async function compressInBackground(
   get: () => PlayerStore,
   set: (partial: Partial<PlayerStore>) => void,
   force: boolean
-): Promise<void> {
-  if (compressing) return;
+): Promise<FoldOutcome> {
+  if (compressing) return { status: 'busy' };
   const st = get();
   const project = st.project;
   const snapshot = st.state;
-  if (!project || !snapshot) return;
+  if (!project || !snapshot) return { status: 'nothing' };
   compressing = true;
+  const failedBefore = lastFoldFailureTurn();
   const t0 = Date.now();
   const epoch = lineEpoch;
   try {
@@ -387,24 +396,31 @@ async function compressInBackground(
     const result = await maybeCompress(project, snapshot, force);
     if (epoch !== lineEpoch) {
       logEvent('info', 'memory', 'Свёртка с прежней линии отброшена: был откат или ветка');
-      return;
+      return { status: 'nothing' };
     }
     const folded = before - result.history.length;
-    if (!folded && result.memory === snapshot.memory) return; // свёртка не потребовалась
+    if (!folded && result.memory === snapshot.memory) {
+      // Ничего не свернулось: либо не потребовалось, либо запрос свёртки упал
+      // (maybeCompress сам показал ошибку и запомнил ход неудачи).
+      const failedNow = lastFoldFailureTurn();
+      return failedNow !== null && failedNow !== failedBefore ? { status: 'failed' } : { status: 'nothing' };
+    }
     // Пока шла свёртка, игрок мог сделать ещё ход. Сворачивание УДАЛЯЕТ сообщения
     // ТОЛЬКО С НАЧАЛА истории, а новые ходы приписываются в конец — поэтому к
     // текущему состоянию применяем ровно то же: срезаем свёрнутые с начала и берём
     // обновлённую память. Иначе фоновая свёртка затёрла бы ход, сделанный за это время.
     const cur = get().state;
-    if (!cur) return;
+    if (!cur) return { status: 'nothing' };
     const addedSince = cur.memory.messagesSinceSummary - snapshot.memory.messagesSinceSummary;
     set({ state: applyFold(cur, folded, result.memory, snapshot.memory, addedSince) });
     if (folded) {
       logEvent('info', 'memory', `Свёртка в фоне заняла ${Math.round((Date.now() - t0) / 1000)} с — ход игрока её не ждал`);
       void get().autosave();
     }
+    return { status: 'folded', count: folded };
   } catch (e) {
     logEvent('error', 'memory', 'Фоновая свёртка памяти не удалась: ' + (e as Error).message);
+    return { status: 'failed' };
   } finally {
     compressing = false;
   }
@@ -439,6 +455,11 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
   setDraft(t) {
     set({ draft: t });
+  },
+
+  async foldMemoryNow() {
+    resetFoldBackoff();
+    return compressInBackground(get, set, true);
   },
 
   cancel() {

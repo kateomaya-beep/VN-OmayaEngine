@@ -10,6 +10,7 @@ import { lastPrefixReport } from '../../../ai/cacheProbe';
 import { clearSpend, recentSpend, spendToday } from '../../../ai/spendLog';
 import { streamUsageDropped } from '../../../ai/providers';
 import { getConnection } from '../../../ai/connection';
+import { FoldNowButton } from '../../shared/FoldNow';
 
 // Кэш провайдера: сколько прошлого хода прочитано из кэша и почему не больше.
 // Кэш берёт только НАЧАЛО запроса, совпавшее с прошлым до байта: всё, что
@@ -188,6 +189,9 @@ export function TokenCounter({ project, state }: { project: Project; state: Runt
             )}
             <div className="text-gray-500">
               После неё дословно останутся последние {Math.max(1, getPresetSettings().liveWindow) * 2} сообщ.
+            </div>
+            <div className="mt-1.5">
+              <FoldNowButton compact />
             </div>
           </div>
           <div className="font-semibold text-xs mb-2">Из чего состоит запрос</div>
