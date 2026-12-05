@@ -23,6 +23,7 @@ import { useChapterJob, runChapterJob } from '../player/chapterJob';
 import { getPresetSettings } from '../../ai/presetSettings';
 import { estimateTokens } from '../../shared/utils';
 import { TokenBadge } from '../../shared/TokenBadge';
+import { useConnPanel } from './connPanelStore';
 import { FoldRouteBox } from './FoldNow';
 
 // Game Master (вдохновлено Horae): динамическое состояние мира — персонажи с
@@ -1168,7 +1169,7 @@ function MemoryStatus({ project, L }: { project: Project; L: Lf }) {
       {dropped > 0 && (
         <p className="text-[11px] text-amber-400">
           {L(
-            `⚠ ${dropped} сообщений не влезают в бюджет и обрезаются. Движок сворачивает их в память тем же ходом, но лучше поднять «Бюджет контекста» в пресете (🎚).`,
+            `⚠ ${dropped} сообщений не влезают в бюджет и обрезаются. Движок сворачивает их в память тем же ходом, но лучше поднять «Бюджет контекста» в розетке (🔌 → Основное).`,
             `⚠ ${dropped} messages do not fit the budget and get trimmed. The engine folds them into memory the same turn, but raising the context budget in the preset (🎚) is better.`
           )}
         </p>
@@ -1365,22 +1366,12 @@ function SummaryConfig({ project, onPatch, L }: { project: Project; onPatch: (m:
           </button>
         )}
       </Field>
-      <div>
-        <label className="flex items-center gap-2 text-sm mb-2">
-          <input
-            type="checkbox"
-            checked={!!project.aiConfig.summaryConnection}
-            onChange={(e) => onPatch((p) => {
-              const g = getConnection();
-              p.aiConfig.summaryConnection = e.target.checked ? { provider: g.provider, baseUrl: g.baseUrl, model: g.model } : undefined;
-            })}
-          />
-          {L('Отдельный API для саммари (иначе — основной)', 'Separate API for summary (else — main)')}
-        </label>
-        {project.aiConfig.summaryConnection && (
-          <ApiConnectionField conn={project.aiConfig.summaryConnection} keyRole="summary" onChange={(conn) => onPatch((p) => (p.aiConfig.summaryConnection = conn))} />
-        )}
-      </div>
+      <p className="text-[11px] text-gray-500">
+        Подключение для саммари (свёртки) — общее на все истории, в розетке.{' '}
+        <button className="underline nf-goto-conn" onClick={() => useConnPanel.getState().show('summary')}>
+          Открыть
+        </button>
+      </p>
     </div>
   );
 }
@@ -1421,11 +1412,12 @@ function VectorTab({ project, onPatch, L }: { project?: Project | null; onPatch?
         </p>
       )}
       {mc.vectorization === 'custom' && (
-        <ApiConnectionField
-          conn={mc.embeddingsConnection || { provider: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', model: 'text-embedding-3-small' }}
-          keyRole="embeddings"
-          onChange={(conn) => patchMem({ embeddingsConnection: conn })}
-        />
+        <p className="text-xs text-gray-400">
+          Подключение эмбеддингов — общее на все истории, в розетке.{' '}
+          <button className="underline nf-goto-conn" onClick={() => useConnPanel.getState().show('embeddings')}>
+            Настроить
+          </button>
+        </p>
       )}
     </div>
   );
@@ -1433,48 +1425,18 @@ function VectorTab({ project, onPatch, L }: { project?: Project | null; onPatch?
 
 // Селектор ассетов (Batch 5.4): источник выбора emotion/наряда/музыки — основной
 // (как сейчас), отдельное дешёвое подключение, или локальная модель в браузере.
-function SelectorTab({ project, onPatch, L }: { project?: Project | null; onPatch?: (m: (p: Project) => void) => void; L: Lf }) {
-  if (!project || !onPatch) return <p className="text-sm text-gray-400">{L('Откройте проект.', 'Open a project.')}</p>;
-  const cfg = project.aiConfig.assetSelector || { source: 'main' as const };
-  const setSource = (source: AssetSelectorSource) =>
-    onPatch((p) => {
-      const g = getConnection();
-      p.aiConfig.assetSelector = {
-        source,
-        customApi:
-          source === 'custom'
-            ? p.aiConfig.assetSelector?.customApi || { provider: g.provider, baseUrl: g.baseUrl, model: g.model }
-            : undefined,
-      };
-    });
-  const options: { id: AssetSelectorSource; label: string; hint: string }[] = [
-    { id: 'main', label: L('Основной', 'Main'), hint: L('Ассеты выбирает сам Рассказчик (как сейчас).', 'The Narrator picks assets itself (as now).') },
-    { id: 'custom', label: L('Отдельный API', 'Separate API'), hint: L('Дешёвая/быстрая модель только для выбора ассетов.', 'A cheap/fast model just for asset selection.') },
-    { id: 'local', label: L('Локальная', 'Local'), hint: L('Модель MiniLM в браузере (Web Worker), ничего наружу.', 'MiniLM model in-browser (Web Worker), nothing leaves the device.') },
-  ];
+function SelectorTab({ L }: { project?: Project | null; onPatch?: (m: (p: Project) => void) => void; L: Lf }) {
   return (
     <div>
       <p className="text-xs text-gray-500 mb-3">
         {L(
-          'Выбор эмоции (из 11), наряда и музыкального настроения — задача классификации из закрытого списка. Её можно снять с дорогого основного запроса. Эмоции остаются закрытым словарём; невалидный ответ селектора не крашит игру (откат к выбору Рассказчика).',
-          'Picking emotion (of 11), outfit and music mood is closed-list classification. It can be offloaded from the expensive main request. Emotions stay a closed vocabulary; an invalid selector reply never crashes the game (falls back to the Narrator\'s choice).'
+          'Кто выбирает эмоцию спрайта, наряд, фон и музыку (только визуальная новелла): сам рассказчик, отдельная дешёвая модель или локальная в браузере. Это подключение — общее на все истории и настраивается в розетке.',
+          'Who picks the sprite emotion, outfit, background and music (visual novel only). This is a shared connection set in the connections panel.'
         )}
       </p>
-      <div className="flex gap-2 mb-3 flex-wrap">
-        {options.map((o) => (
-          <button key={o.id} className={`chip !px-3 !py-1.5 ${cfg.source === o.id ? 'bg-accent2 text-white' : ''}`} onClick={() => setSource(o.id)}>
-            {o.label}
-          </button>
-        ))}
-      </div>
-      <p className="text-xs text-gray-500 mb-3">{options.find((o) => o.id === cfg.source)?.hint}</p>
-      {cfg.source === 'custom' && (
-        <ApiConnectionField
-          conn={cfg.customApi || { provider: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', model: '' }}
-          keyRole="assetSelector"
-          onChange={(conn) => onPatch((p) => { if (p.aiConfig.assetSelector) p.aiConfig.assetSelector.customApi = conn; })}
-        />
-      )}
+      <button className="btn-ghost !px-3 !py-1 text-xs nf-goto-conn" onClick={() => useConnPanel.getState().show('assets')}>
+        🔌 {L('Открыть в розетке', 'Open the connections panel')}
+      </button>
     </div>
   );
 }

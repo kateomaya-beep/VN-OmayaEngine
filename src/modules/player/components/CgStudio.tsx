@@ -27,6 +27,7 @@ import {
   type ImageSizeTier,
 } from '../../../shared/types';
 import { NovelAiSettings, NaiAppearanceTags } from './NovelAiSettings';
+import { useConnPanel } from '../../shared/connPanelStore';
 import { ImageChat } from './ImageChat';
 import { ExtBlocksPanel } from './ExtBlocksPanel';
 import { NaiSentDetails } from './NaiSentDetails';
@@ -763,14 +764,14 @@ export function CgStudio({ open, onClose }: { open: boolean; onClose: () => void
         {/* Открыт сам, пока модель не задана. Именно «сам» — один раз при показе:
             раньше open был привязан к модели, и после ⟳ (модель подставляется)
             раздел схлопывался прямо перед глазами вместе со списком. */}
-        <details className="rounded-xl border border-white/10 bg-panel2/60 p-3" open={connOpenAtStart || undefined}>
-          <summary className="cursor-pointer text-sm font-semibold select-none">
-            🔌 {L('Подключение к image-API', 'Image API connection')}
-          </summary>
-          <div className="mt-3">
-            <ImageConnectionField project={project} />
-          </div>
-        </details>
+        <div className="rounded-xl border border-white/10 bg-panel2/60 p-3 text-xs text-gray-300 nf-studio-conn-link">
+          🔌 Подключение картинок: <b>{imageGenFor(project).providerKind}</b>
+          {imageGenFor(project).model ? ` · ${imageGenFor(project).model}` : ' · модель не выбрана'} — общее на все истории,
+          вместе с текстовой моделью для промптов картинок.{' '}
+          <button className="underline nf-goto-conn" onClick={() => useConnPanel.getState().show('images')}>
+            Настроить в розетке
+          </button>
+        </div>
       </div>
     </Modal>
   );

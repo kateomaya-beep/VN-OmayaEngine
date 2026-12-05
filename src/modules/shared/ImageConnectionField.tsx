@@ -12,6 +12,7 @@ import type { ImageGenConfig, Project } from '../../shared/types';
 import { defaultImageGenConfig } from '../../shared/types';
 import { DEFAULT_NAI_MODEL, NAI_MODELS } from '../../ai/novelai';
 import { StudioTextConnection } from './StudioTextConnection';
+import { PresetPicker } from './PresetPicker';
 
 // Редактор подключения к image-API — как основное подключение: провайдер / Base URL /
 // модель со списком по ⟳ / ключ / тест. Подключение ОБЩЕЕ на все истории (см.
@@ -77,6 +78,19 @@ export function ImageConnectionField({ project }: { project?: Project | null }) 
       <p className="text-[11px] text-emerald-300/90 mb-2">
         Подключение общее для всех историй — настроить один раз. Стиль, референсы и галерея у каждой истории свои.
       </p>
+      <PresetPicker
+        forImages
+        conn={{ provider: 'openai-compatible', baseUrl: conn.baseUrl || '', model: conn.model }}
+        keyRole="image"
+        imageKind={conn.providerKind}
+        onApply={(c, p) => {
+          // Пресет картинок — целиком; пресет текстового шлюза — адрес и ключ (модель картинок своя).
+          if (p.imageKind) patch({ providerKind: p.imageKind, baseUrl: c.baseUrl || undefined, model: c.model, availableModels: c.availableModels });
+          else patch({ baseUrl: c.baseUrl || undefined });
+          setKey(getApiKey('image'));
+          setStatus({ busy: false });
+        }}
+      />
       <Field label="Провайдер">
         <select
           className="input"

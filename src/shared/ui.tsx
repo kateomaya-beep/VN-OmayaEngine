@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { getAssetUrl } from '../storage/assetUrls';
 import { TokenBadge } from './TokenBadge';
@@ -40,6 +40,9 @@ export function useAssetUrl(blobKey?: string | null): string | null {
   return url;
 }
 
+let modalSeq = 0;
+const modalStack: number[] = [];
+
 export function Modal({
   open,
   onClose,
@@ -53,14 +56,26 @@ export function Modal({
   children: ReactNode;
   wide?: boolean;
 }) {
+  // Escape закрывает только ВЕРХНЕЕ окно. Раньше его ловили все открытые разом:
+  // открыл розетку из студии, нажал Escape — закрылась и студия.
+  // onClose часто новая функция на каждой отрисовке — держим в ref, иначе окно
+  // переподписывалось бы и «всплывало» наверх стека.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!open) return;
+    const id = ++modalSeq;
+    modalStack.push(id);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === id) closeRef.current();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      const at = modalStack.indexOf(id);
+      if (at >= 0) modalStack.splice(at, 1);
+    };
+  }, [open]);
   if (!open) return null;
   // Портал в document.body: панель верхняя имеет backdrop-blur, а backdrop-filter
   // создаёт containing block для position:fixed — без портала модалки якорятся к

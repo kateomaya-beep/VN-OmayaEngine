@@ -1,4 +1,5 @@
 import type { Project } from '../shared/types';
+import { embeddingsConnectionFor } from './sideConnections';
 import { getApiKey } from './keys';
 import { logEvent } from '../shared/logStore';
 
@@ -46,7 +47,7 @@ export function embedLocal(texts: string[]): Promise<number[][]> {
 export { cosine as cosineSim };
 
 async function embedCustom(project: Project, texts: string[]): Promise<number[][]> {
-  const conn = project.memoryConfig.embeddingsConnection;
+  const conn = embeddingsConnectionFor(project);
   if (!conn) throw new Error('Не настроено подключение для эмбеддингов');
   const base = conn.baseUrl.replace(/\/$/, '');
   const key = getApiKey('embeddings');
@@ -162,7 +163,7 @@ export async function retrieveRelevant(
 ): Promise<RecallResult> {
   const mode = project.memoryConfig.vectorization;
   if (mode === 'off' || mode === 'keyword' || corpus.length === 0) return { hits: [], ready: 0 };
-  const key = (t: string) => `${mode}|${project.memoryConfig.embeddingsConnection?.model || ''}|${t}`;
+  const key = (t: string) => `${mode}|${embeddingsConnectionFor(project)?.model || ''}|${t}`;
   const missing = corpus.filter((c) => !vecCache.has(key(c.text)));
   if (missing.length) void warmUp(project, missing.map((c) => c.text), key);
   const ready = corpus.filter((c) => vecCache.has(key(c.text)));

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { useConnPanel } from '../modules/shared/connPanelStore';
 import { Link, useNavigate } from 'react-router-dom';
 import { useLang } from '../shared/i18n';
 import { ConnectionPanel } from '../modules/shared/ConnectionPanel';
@@ -198,7 +199,9 @@ export function TopBarControls({
 }) {
   const { lang, setLang } = useLang();
   const L = (ru: string, en: string) => (lang === 'en' ? en : ru);
-  const [connOpen, setConnOpen] = useState(false);
+  const connOpen = useConnPanel((s) => s.open);
+  const showConn = useConnPanel((s) => s.show);
+  const closeConn = useConnPanel((s) => s.close);
   const [extOpen, setExtOpen] = useState(false);
   const [presetOpen, setPresetOpen] = useState(false);
   const [gmOpen, setGmOpen] = useState(false);
@@ -244,7 +247,7 @@ export function TopBarControls({
       <IconBtn title={L('Пресет промпта', 'Prompt preset')} onClick={() => setPresetOpen(true)}>
         {Icons.preset}
       </IconBtn>
-      <IconBtn title={L('Подключение к ИИ', 'AI connection')} onClick={() => setConnOpen(true)}>
+      <IconBtn title={L('Подключение к ИИ', 'AI connection')} onClick={() => showConn()}>
         {Icons.api}
       </IconBtn>
       {inPlayer && (
@@ -298,7 +301,7 @@ export function TopBarControls({
         )}
       </div>
 
-      <ConnectionPanel open={connOpen} onClose={() => setConnOpen(false)} />
+      <ConnectionPanel open={connOpen} onClose={closeConn} />
       <PresetPanel open={presetOpen} onClose={() => setPresetOpen(false)} />
       {inPlayer && (
         <>

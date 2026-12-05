@@ -1,4 +1,5 @@
 import type { Project, RuntimeState, LlmMessage, MemoryBookEntry, MemoryState } from '../shared/types';
+import { summaryConnectionFor } from './sideConnections';
 import { runCompletionWith } from './providers';
 import { getPresetSettings } from './presetSettings';
 import { SUMMARIZER_PROMPT, ARCS_ADDENDUM } from './directorPrompt';
@@ -156,7 +157,7 @@ export function isFilterError(e: unknown): boolean {
 export async function summarize(project: Project, prompt: string, transcript: string): Promise<string> {
   const framing = summarizerFraming(project);
   return (
-    await runCompletionWith(project.aiConfig.summaryConnection, 'summary', {
+    await runCompletionWith(summaryConnectionFor(project), 'summary', {
       system: framing ? `${framing}\n\n${prompt}` : prompt,
       messages: [{ role: 'user', content: transcript }],
       model: project.aiConfig.summarizerModel || undefined,

@@ -2,6 +2,9 @@ import { useState } from 'react';
 import type { Project } from '../../shared/types';
 import { usePlayerStore, type FoldOutcome } from '../player/playerStore';
 import { getConnection } from '../../ai/connection';
+import { peekSummaryConnection } from '../../ai/sideConnections';
+import { useSideConnections } from '../../ai/sideConnections';
+import { useConnPanel } from './connPanelStore';
 import { pushToast, updateToast } from '../../shared/toast';
 
 // СВЁРТКА ПАМЯТИ ВРУЧНУЮ. Свёртка (она же саммари) обычно идёт сама, в фоне после
@@ -11,7 +14,7 @@ import { pushToast, updateToast } from '../../shared/toast';
 
 /** Через что идёт свёртка: отдельный API для саммари или основное подключение. */
 export function foldRoute(project: Project): { via: string; model: string; legacyModel?: string } {
-  const own = project.aiConfig.summaryConnection;
+  const own = peekSummaryConnection(project);
   const conn = own || getConnection();
   const legacy = project.aiConfig.summarizerModel?.trim() || undefined;
   let host = conn.baseUrl;
@@ -61,13 +64,21 @@ export function FoldNowButton({ compact }: { compact?: boolean }) {
 }
 
 /** Блок в Game Master → Саммари: чем идёт свёртка и кнопка. */
-export function FoldRouteBox({ project, onPatch }: { project: Project; onPatch?: (m: (p: Project) => void) => void }) {
+export function FoldRouteBox({ project, onPatch, inConnPanel }: { project: Project; onPatch?: (m: (p: Project) => void) => void; inConnPanel?: boolean }) {
+  useSideConnections((s) => s.summary); // перерисовка при смене подключения саммари
   const r = foldRoute(project);
   return (
     <div className="nf-fold-route rounded-lg border border-white/10 p-3 space-y-2 text-xs">
       <div>
         Свёртка памяти — это и есть саммари: одна и та же операция. Идёт через <b>{r.via}</b>, модель{' '}
-        <b className="text-gray-100">{r.model}</b>. Поменять — галочка «Отдельный API для саммари» внизу этой вкладки.
+        <b className="text-gray-100">{r.model}</b>.{' '}
+        {inConnPanel ? (
+          'Поменять — ниже, в этом разделе.'
+        ) : (
+          <button className="underline nf-goto-conn" onClick={() => useConnPanel.getState().show('summary')}>
+            Настроить в розетке
+          </button>
+        )}
       </div>
       {r.legacyModel && (
         <div className="text-amber-300">

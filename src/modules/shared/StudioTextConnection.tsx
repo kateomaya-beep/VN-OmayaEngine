@@ -2,6 +2,7 @@ import { ApiConnectionField } from '../constructor/editors/ApiConnectionField';
 import { useStudioConnection, studioKeyRole, STUDIO_KEY_ROLE } from '../../ai/studioConnection';
 import { getConnection } from '../../ai/connection';
 import { getApiKey, setApiKey } from '../../ai/keys';
+import { PresetPicker } from './PresetPicker';
 
 // Отдельный текстовый API для студии картинок: кто пишет промпты к картинкам.
 // Галочка снята — основное подключение (как раньше).
@@ -21,6 +22,7 @@ export function StudioTextConnection() {
       </label>
       {st.enabled && (
         <div className="mt-3">
+          <PresetPicker conn={st.conn} keyRole={STUDIO_KEY_ROLE} onApply={(c) => st.set({ conn: c })} />
           <button
             className="btn-ghost !px-3 !py-1 text-xs mb-2"
             onClick={() => {

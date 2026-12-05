@@ -2,26 +2,45 @@ import { useEffect, useState } from 'react';
 import { Modal } from '../../shared/ui';
 import { ApiConnectionField } from '../constructor/editors/ApiConnectionField';
 import { cachePromptOn, setCachePrompt, useConnection } from '../../ai/connection';
-import { useConnectionPresets } from '../../ai/connectionPresets';
 import { isProxyActive, recheckProxy, forgetLearnedModelQuirks } from '../../ai/providers';
 import { pushToast } from '../../shared/toast';
 import { ImageConnectionField } from './ImageConnectionField';
 import { useAssistantConnection, ASSISTANT_KEY_ROLE } from '../../ai/assistantConnection';
 import { getApiKey, setApiKey } from '../../ai/keys';
 import { usePlayerStore } from '../player/playerStore';
+import { useConnPanel, type ConnSection } from './connPanelStore';
+import { PresetPicker } from './PresetPicker';
+import { GenerationSettings } from './PresetPanel';
+import { FoldRouteBox } from './FoldNow';
+import { migrateSideConnections, useSideConnections } from '../../ai/sideConnections';
+import type { AssetSelectorSource } from '../../shared/types';
 
 // Глобальное основное подключение к LLM (Batch 3 §2): единый источник истины для
 // всей игровой генерации, не на проект. Живёт в верхней панели везде.
+const SECTIONS: { id: ConnSection; label: string }[] = [
+  { id: 'main', label: '⚡ Основное' },
+  { id: 'assistant', label: '🪄 Ассистент' },
+  { id: 'summary', label: '🧠 Саммари' },
+  { id: 'images', label: '🖼 Картинки' },
+  { id: 'embeddings', label: '🔎 Поиск по прошлому' },
+  { id: 'assets', label: '🎭 Ассеты' },
+];
+
+// РОЗЕТКА — единственное место, где настраиваются подключения к ИИ. Все общие на
+// все истории (ключи — только в этом браузере). У каждого раздела те же пресеты
+// подключений: сохранил провайдера один раз — выбираешь где угодно.
 export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  // Открытая история — чтобы её старое подключение картинок переехало в общее.
+  // Открытая история — чтобы её старые подключения (картинки, саммари, поиск,
+  // ассеты) переехали в общие.
   const playerProject = usePlayerStore((s) => s.project);
-  const asst = useAssistantConnection();
+  const section = useConnPanel((s) => s.section);
+  const setSection = useConnPanel((s) => s.setSection);
   const { connection, setConnection } = useConnection();
-  const { presets, activeId, saveCurrent, apply, remove } = useConnectionPresets();
   const [proxy, setProxy] = useState<boolean | null>(null);
   const [cacheOn, setCacheOn] = useState(cachePromptOn);
   useEffect(() => {
     if (open) isProxyActive().then(setProxy);
+    if (open) migrateSideConnections(playerProject);
   }, [open]);
   if (!open) return null;
   // АДРЕС, с которого открыто приложение. Без него плашка «прокси нет» была
@@ -33,7 +52,25 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
   const isFile = origin.startsWith('file:');
   const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(origin);
   return (
-    <Modal open={open} onClose={onClose} title="Подключение к ИИ (основное)" wide>
+    <Modal open={open} onClose={onClose} title="Подключения к ИИ" wide>
+      <div className="flex gap-1.5 flex-wrap mb-4 nf-conn-tabs">
+        {SECTIONS.map((t) => (
+          <button
+            key={t.id}
+            className={`chip !px-3 !py-1.5 text-xs nf-conn-tab-${t.id} ${section === t.id ? 'bg-accent2 text-white' : ''}`}
+            onClick={() => setSection(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {section === 'assistant' && <AssistantSection />}
+      {section === 'summary' && <SummarySection />}
+      {section === 'images' && <ImageConnectionField project={playerProject} />}
+      {section === 'embeddings' && <EmbeddingsSection />}
+      {section === 'assets' && <AssetsSection />}
+      {section === 'main' && (
+      <>
       {/* Статус локального прокси (как в SillyTavern: запрос идёт через наш сервер). */}
       {proxy !== null && (
         <div
@@ -70,65 +107,19 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
           )}
         </div>
       )}
-      <p className="text-xs text-gray-500 mb-4">
-        Одно активное подключение на всё приложение. Несколько провайдеров можно держать
-        пресетами и переключаться. Ключ хранится только в этом браузере. Отдельные
-        подключения для саммари и эмбеддингов — в «Расширениях», для картинок — ниже.
+      <p className="text-xs text-gray-500 mb-3">
+        Основное подключение: рассказчик, Game Master, телефон — и всё, что не настроено отдельно в других разделах.
+        Ключи хранятся только в этом браузере.
       </p>
-
-      {/* Пресеты подключения: быстрое переключение между провайдерами. */}
-      <div className="card !bg-panel2 !p-3 mb-4">
-        <label className="label">Пресеты подключения</label>
-        <div className="flex gap-2 flex-wrap items-center">
-          <select
-            className="input flex-1 min-w-[10rem]"
-            value={activeId || ''}
-            onChange={(e) => e.target.value && apply(e.target.value)}
-          >
-            <option value="">— выбрать пресет —</option>
-            {presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {p.provider === 'anthropic' ? 'Anthropic' : 'OpenAI'} · {p.model || '—'}
-              </option>
-            ))}
-          </select>
-          <button
-            className="btn-ghost !px-3 text-xs shrink-0"
-            onClick={() => {
-              const name = window.prompt(
-                'Имя пресета (напр. «DeepSeek», «Claude»). Сохранит текущий провайдер, URL, модель и ключ.',
-                presets.find((p) => p.id === activeId)?.name || ''
-              );
-              if (name && name.trim()) saveCurrent(name.trim());
-            }}
-          >
-            💾 Сохранить
-          </button>
-          {activeId && (
-            <button
-              className="btn-ghost !px-2 text-xs text-red-300 shrink-0"
-              title="Удалить активный пресет"
-              onClick={() => {
-                const p = presets.find((x) => x.id === activeId);
-                if (p && window.confirm(`Удалить пресет «${p.name}»?`)) remove(p.id);
-              }}
-            >
-              🗑
-            </button>
-          )}
-        </div>
-        <p className="text-[11px] text-gray-500 mt-1">
-          «Сохранить» запоминает текущие настройки под именем (со своим ключом). Выбор из списка —
-          мгновенно переключает провайдера.
-        </p>
-      </div>
+      <PresetPicker conn={connection} keyRole="*provider*" onApply={(c) => setConnection(c)} />
 
       {/* Быстрое подключение к модели НА СВОЁМ КОМПЬЮТЕРЕ. Отдельной «поддержки»
           локальных моделей движку не нужно: LM Studio и Ollama говорят на том же
           OpenAI-совместимом протоколе. Нужен ровно адрес — и вот его-то никто не
           помнит наизусть, а ошибка в нём выглядит как «ничего не работает». */}
-      <div className="card !bg-panel2 !p-3 mb-4">
-        <label className="label">Модель на своём компьютере</label>
+      <details className="card !bg-panel2 !p-3 mb-4">
+        <summary className="cursor-pointer text-sm font-semibold select-none">🖥 Модель на своём компьютере (LM Studio, Ollama, llama.cpp)</summary>
+        <div className="mt-3">
         <div className="flex gap-2 flex-wrap items-center">
           {LOCAL_TARGETS.map((t) => (
             <button
@@ -156,7 +147,8 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
           она подгонит контекст, длину хода и сам пресет — без этого локальная модель почти
           наверняка захлебнётся.
         </p>
-      </div>
+        </div>
+      </details>
 
       <ApiConnectionField
         conn={connection}
@@ -186,53 +178,9 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
         </span>
       </label>
 
-      {/* Ассистенту-соавтору — своё подключение, например на модели подешевле.
-          Выключено — ассистент ходит через основное, как раньше. */}
-      <details className="card !bg-panel2 !p-3 mt-4" open={asst.enabled || undefined}>
-        <summary className="cursor-pointer text-sm font-semibold select-none">
-          🪄 Ассистент {asst.enabled && asst.conn.model ? `· ${asst.conn.model}` : '· через основное'}
-        </summary>
-        <div className="mt-3">
-          <label className="flex items-start gap-2 text-sm cursor-pointer">
-            <input type="checkbox" className="mt-1" checked={asst.enabled} onChange={(e) => asst.set({ enabled: e.target.checked })} />
-            <span>
-              Отдельное подключение для ассистента
-              <span className="block text-[11px] text-gray-500">
-                Карточки, лорбук, правки пресета и разборы истории нормально делает и модель подешевле — история при этом
-                пишется основной. Ключ свой, хранится только в этом браузере.
-              </span>
-            </span>
-          </label>
-          {asst.enabled && (
-            <div className="mt-3">
-              <button
-                className="btn-ghost !px-3 !py-1 text-xs mb-2"
-                onClick={() => {
-                  // Ключ — тоже: без него шлюз отвечает 401, хотя модели (часто без ключа) подтягиваются.
-                  setApiKey(ASSISTANT_KEY_ROLE, getApiKey(connection.provider));
-                  asst.set({ conn: { provider: connection.provider, baseUrl: connection.baseUrl, model: asst.conn.model || connection.model } });
-                }}
-                title="Тот же провайдер, адрес и ключ, что у основного, — останется выбрать модель"
-              >
-                Взять адрес и ключ из основного
-              </button>
-              <ApiConnectionField conn={asst.conn} keyRole={ASSISTANT_KEY_ROLE} onChange={(conn) => asst.set({ conn })} />
-              {!asst.conn.model && (
-                <p className="text-[11px] text-amber-300 mt-1">Пока модель не выбрана, ассистент ходит через основное подключение.</p>
-              )}
-            </div>
-          )}
-        </div>
-      </details>
-
-      {/* Картинки — тоже общее подключение, рядом с основным: настроить один раз
-          на все истории. То же самое открывается в студии. */}
-      <details className="card !bg-panel2 !p-3 mt-4">
-        <summary className="cursor-pointer text-sm font-semibold select-none">🖼 Картинки (image-API)</summary>
-        <div className="mt-3">
-          <ImageConnectionField project={playerProject} />
-        </div>
-      </details>
+      <div className="mt-4">
+        <GenerationSettings />
+      </div>
 
       {/* Движок сам подстраивается под капризы модели — не приняла глубину
           размышления, не приняла префилл — и ЗАПОМИНАЕТ это, чтобы не платить
@@ -257,7 +205,134 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
           заново.
         </p>
       </div>
+      </>
+      )}
     </Modal>
+  );
+}
+
+// ── Разделы ─────────────────────────────────────────────────────────────────
+
+function AssistantSection() {
+  const asst = useAssistantConnection();
+  const connection = useConnection((s) => s.connection);
+  return (
+    <div className="nf-conn-assistant">
+      <label className="flex items-start gap-2 text-sm cursor-pointer mb-3">
+        <input type="checkbox" className="mt-1" checked={asst.enabled} onChange={(e) => asst.set({ enabled: e.target.checked })} />
+        <span>
+          Отдельное подключение для ассистента
+          <span className="block text-[11px] text-gray-500">
+            Карточки, лорбук, правки пресета и разборы истории нормально делает и модель подешевле — история при этом
+            пишется основной. Выключено — ассистент ходит через основное.
+          </span>
+        </span>
+      </label>
+      {asst.enabled && (
+        <>
+          <PresetPicker conn={asst.conn} keyRole={ASSISTANT_KEY_ROLE} onApply={(c) => asst.set({ conn: c })} />
+          <button
+            className="btn-ghost !px-3 !py-1 text-xs mb-2"
+            onClick={() => {
+              setApiKey(ASSISTANT_KEY_ROLE, getApiKey(connection.provider));
+              asst.set({ conn: { provider: connection.provider, baseUrl: connection.baseUrl, model: asst.conn.model || connection.model } });
+            }}
+          >
+            Взять адрес и ключ из основного
+          </button>
+          <ApiConnectionField conn={asst.conn} keyRole={ASSISTANT_KEY_ROLE} onChange={(conn) => asst.set({ conn })} />
+          {!asst.conn.model && <p className="text-[11px] text-amber-300 mt-1">Пока модель не выбрана, ассистент ходит через основное подключение.</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function SummarySection() {
+  const side = useSideConnections();
+  const project = usePlayerStore((s) => s.project);
+  const patchProject = usePlayerStore((s) => s.patchProject);
+  const connection = useConnection((s) => s.connection);
+  const sum = side.summary ?? { enabled: false, conn: { provider: connection.provider, baseUrl: connection.baseUrl, model: connection.model } };
+  return (
+    <div className="nf-conn-summary space-y-3">
+      <p className="text-xs text-gray-500">
+        Свёртка памяти — это и есть саммари: старая часть истории сворачивается в главу меморибука и снапшот. Подключение
+        общее на все истории.
+      </p>
+      {project && <FoldRouteBox project={project} onPatch={(m) => void patchProject(m)} inConnPanel />}
+      <label className="flex items-start gap-2 text-sm cursor-pointer">
+        <input
+          type="checkbox"
+          className="mt-1 nf-summary-own"
+          checked={sum.enabled}
+          onChange={(e) => side.setSummary({ enabled: e.target.checked, conn: sum.conn })}
+        />
+        <span>
+          Отдельное подключение для саммари
+          <span className="block text-[11px] text-gray-500">
+            Выключено — свёртка идёт через основное. Пересказывать уже случившееся нормально умеет и модель подешевле.
+          </span>
+        </span>
+      </label>
+      {sum.enabled && (
+        <>
+          <PresetPicker conn={sum.conn} keyRole="summary" onApply={(c) => side.setSummary({ conn: c })} />
+          <ApiConnectionField conn={sum.conn} keyRole="summary" onChange={(conn) => side.setSummary({ conn })} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function EmbeddingsSection() {
+  const side = useSideConnections();
+  const conn = side.embeddings?.conn ?? { provider: 'openai-compatible' as const, baseUrl: 'https://api.openai.com/v1', model: 'text-embedding-3-small' };
+  return (
+    <div className="nf-conn-embeddings">
+      <p className="text-xs text-gray-500 mb-3">
+        Нужно, только если в Game Master → «Поиск по прошлому» выбран режим «Свой API»: тогда похожие отрывки прошлого ищутся
+        моделью эмбеддингов по этому подключению. В режимах «По словам» и «Встроенная модель» не используется.
+      </p>
+      <PresetPicker conn={conn} keyRole="embeddings" onApply={(c) => side.setEmbeddings({ conn: c })} />
+      <ApiConnectionField conn={conn} keyRole="embeddings" onChange={(c) => side.setEmbeddings({ conn: c })} />
+    </div>
+  );
+}
+
+function AssetsSection() {
+  const side = useSideConnections();
+  const connection = useConnection((s) => s.connection);
+  const a = side.assets ?? { source: 'main' as AssetSelectorSource, conn: { provider: connection.provider, baseUrl: connection.baseUrl, model: connection.model } };
+  const options: { id: AssetSelectorSource; label: string; hint: string }[] = [
+    { id: 'main', label: 'Как рассказчик', hint: 'Эмоции, наряды, фон и музыку выбирает сам рассказчик (обычно так).' },
+    { id: 'custom', label: 'Отдельный API', hint: 'Дешёвая и быстрая модель только для выбора ассетов.' },
+    { id: 'local', label: 'Локальная', hint: 'Модель MiniLM в браузере, ничего не уходит наружу.' },
+  ];
+  return (
+    <div className="nf-conn-assets">
+      <p className="text-xs text-gray-500 mb-3">
+        Только для визуальной новеллы: кто выбирает эмоцию спрайта, наряд, фон и музыку. В текстовом РП не используется.
+      </p>
+      <div className="flex gap-2 mb-2 flex-wrap">
+        {options.map((o) => (
+          <button
+            key={o.id}
+            className={`chip !px-3 !py-1.5 nf-assets-${o.id} ${a.source === o.id ? 'bg-accent2 text-white' : ''}`}
+            onClick={() => side.setAssets({ source: o.id, conn: a.conn })}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-gray-500 mb-3">{options.find((o) => o.id === a.source)?.hint}</p>
+      {a.source === 'custom' && (
+        <>
+          <PresetPicker conn={a.conn} keyRole="assetSelector" onApply={(c) => side.setAssets({ conn: c })} />
+          <ApiConnectionField conn={a.conn} keyRole="assetSelector" onChange={(c) => side.setAssets({ conn: c })} />
+        </>
+      )}
+    </div>
   );
 }
 

@@ -15,6 +15,20 @@ export interface ConnectionPreset {
   baseUrl: string;
   model: string;
   availableModels?: string[];
+  /** Сохранён из раздела «Картинки»: сервис картинок (NovelAI, Gemini…). В текстовых
+   *  разделах такие не показываем — там они бесполезны. */
+  imageKind?: 'gemini' | 'openai' | 'openai_chat' | 'novelai';
+}
+
+// ОБЩИЙ СПИСОК ДЛЯ ВСЕХ РАЗДЕЛОВ РОЗЕТКИ. Пресет сохраняется один раз — и
+// применяется в любом разделе (основное, ассистент, саммари, студия, поиск по
+// прошлому, ассеты): адрес, модель и ключ встают в этот раздел, ключ — под его ролью.
+export interface PresetTarget {
+  /** Роль ключа раздела: 'openai-compatible', 'assistant', 'summary', 'studio', 'image'…
+   *  Функция — для основного: там ключ лежит под ролью провайдера пресета. */
+  keyRole: string | ((p: ConnectionPreset) => string);
+  /** Подставить подключение в раздел. */
+  apply: (c: ApiConnection, p: ConnectionPreset) => void;
 }
 
 const LS_KEY = 'nf_conn_presets';
@@ -35,6 +49,7 @@ function load(): ConnectionPreset[] {
         baseUrl: p.baseUrl,
         model: typeof p.model === 'string' ? p.model : '',
         availableModels: Array.isArray(p.availableModels) ? p.availableModels : undefined,
+        imageKind: ['gemini', 'openai', 'openai_chat', 'novelai'].includes(p.imageKind) ? p.imageKind : undefined,
       }));
   } catch {
     return [];
@@ -51,6 +66,10 @@ interface PresetStore {
   saveCurrent: (name: string) => void;
   apply: (id: string) => void;
   remove: (id: string) => void;
+  /** Сохранить подключение любого раздела (с его ключом) в общий список. */
+  saveFrom: (name: string, conn: ApiConnection, keyRole: string, imageKind?: ConnectionPreset['imageKind']) => void;
+  /** Применить пресет к разделу. */
+  applyTo: (id: string, target: PresetTarget) => void;
 }
 
 export const useConnectionPresets = create<PresetStore>((set, get) => ({
@@ -91,6 +110,32 @@ export const useConnectionPresets = create<PresetStore>((set, get) => ({
       availableModels: p.availableModels,
     });
     setApiKey(p.provider, getApiKey(keyRole(p.id)));
+    set({ activeId: id });
+  },
+  saveFrom: (name, conn, role, imageKind) => {
+    const clean = name.trim();
+    if (!clean) return;
+    const existing = get().presets.find((p) => p.name.toLowerCase() === clean.toLowerCase());
+    const id = existing?.id || uid('cp');
+    const preset: ConnectionPreset = {
+      id,
+      name: clean,
+      provider: conn.provider,
+      baseUrl: conn.baseUrl,
+      model: conn.model || '',
+      availableModels: conn.availableModels,
+      ...(imageKind ? { imageKind } : {}),
+    };
+    setApiKey(keyRole(id), getApiKey(role));
+    const next = existing ? get().presets.map((p) => (p.id === id ? preset : p)) : [...get().presets, preset];
+    persist(next);
+    set({ presets: next });
+  },
+  applyTo: (id, target) => {
+    const p = get().presets.find((x) => x.id === id);
+    if (!p) return;
+    target.apply({ provider: p.provider, baseUrl: p.baseUrl, model: p.model || undefined, availableModels: p.availableModels }, p);
+    setApiKey(typeof target.keyRole === 'function' ? target.keyRole(p) : target.keyRole, getApiKey(keyRole(p.id)));
     set({ activeId: id });
   },
   remove: (id) => {

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useConnPanel } from './connPanelStore';
 import { Modal, Field } from '../../shared/ui';
 import {
   defaultPreset,
@@ -602,33 +603,10 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
         )}
       </div>
 
-      {/* Совместимость со шлюзом: метод обработки промпта + защита от письма за игрока */}
+      {/* Ответ модели: инфобокс и защита от письма за игрока. Обработка промпта и
+          стриминг — в розетке («Подключение к ИИ» → Основное). */}
       <div className="card !bg-panel2 mt-4">
-        <h4 className="font-semibold mb-1">Обработка промпта</h4>
-        <p className="text-xs text-gray-500 mb-2">
-          Как собранный запрос приводится к форме, которую принимает ваш шлюз. Меняйте, только
-          если провайдер отвечает ошибкой формата: почти всем подходит «Склейка ролей», а Claude
-          и Gemini напрямую иногда требуют «Строгую».
-        </p>
-        <select
-          className="input !py-1"
-          value={cfg.promptProcessing}
-          onChange={(e) => patch({ promptProcessing: e.target.value as PromptProcessing })}
-        >
-          {PROMPT_PROCESSING_LABELS.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-        <p className="text-[11px] text-gray-500 mt-1">
-          {PROMPT_PROCESSING_LABELS.find((m) => m.id === cfg.promptProcessing)?.hint}
-        </p>
-        <p className="text-[11px] text-gray-500 mt-1">
-          Для семейства GLM (z-ai) в РП обычно советуют «Полустрогую» — это то же, что
-          «Semi-strict (alternating roles)» в Таверне: на ней китайские шлюзы стабильнее держат
-          инструкции.
-        </p>
+        <h4 className="font-semibold mb-1">Ответ модели</h4>
 
         {isRp && (
           <label className="flex items-start gap-2 mt-3 text-sm">
@@ -649,24 +627,6 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
           </label>
         )}
 
-        {isRp && (
-          <label className="flex items-start gap-2 mt-3 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={cfg.streamingEnabled}
-              onChange={(e) => patch({ streamingEnabled: e.target.checked })}
-            />
-            <span>
-              Стриминг ответа
-              <span className="block text-[11px] text-gray-500">
-                Текст появляется по мере генерации, а не целиком в конце. Выключите, если конкретный
-                шлюз на потоке ведёт себя хуже (чаще рвётся, режет ответ) — тогда ход придёт обычным
-                запросом, как в новелле.
-              </span>
-            </span>
-          </label>
-        )}
 
         {isRp && (
           <label className="flex items-start gap-2 mt-3 text-sm">
@@ -719,69 +679,22 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
       {/* Параметры генерации */}
       <div className="card !bg-panel2 mt-4">
         <div className="flex items-center justify-between mb-3">
-          <h4 className="font-semibold">Параметры генерации</h4>
-          <ContextSizeBadge />
+          <h4 className="font-semibold">Параметры хода</h4>
+          <button className="btn-ghost !px-2 !py-0.5 text-[11px] nf-goto-conn" onClick={() => useConnPanel.getState().show('main')}>
+            🔌 Модель и контекст — в розетке
+          </button>
         </div>
         {alt && alt.source !== 'omaya' && (
           <p className="text-[11px] text-amber-300 mb-3">
             Пока выбран «{alt.name}», часть этих настроек за него решает сам пресет:{' '}
             {isRp ? 'длина хода — его тумблерами (у Dr. D — «size»), ' : ''}размышление — его собственное
-            (наше управляемое выключено), температура, top_p и штрафы — его (см. карточку пресета вверху).
+            (наше управляемое выключено); температуру, top_p и штрафы тоже задаёт он (см. карточку пресета вверху).
           </p>
         )}
         <div className="grid sm:grid-cols-2 gap-3">
           <TurnLengthField cfg={cfg} patch={patch} />
-          <MaxOutputField cfg={cfg} patch={patch} mode={mode} />
           {/* Выборов в текстовом РП нет вовсе — настраивать их частоту незачем. */}
           {!isRp && <ChoiceFrequencyField cfg={cfg} patch={patch} />}
-          <div className="sm:col-span-2">
-            <label className="label">Глубина размышления модели (reasoning)</label>
-            {cfg.guidedThinking && (
-              <p className="text-xs text-gray-400 mb-1 nf-effort-guided">
-                «Управляемое размышление» (ниже) на эту ступень не влияет: уходит ровно то, что выбрано здесь.
-              </p>
-            )}
-            <select
-              className="input !py-1 nf-effort-select"
-              value={cfg.reasoningEffort ?? ''}
-              onChange={(e) =>
-                patch({
-                  reasoningEffort: (e.target.value || undefined) as PresetSettings['reasoningEffort'],
-                  reasoningAuto: e.target.value ? undefined : true,
-                })
-              }
-            >
-              <option value="">Авто (как у провайдера)</option>
-              <option value="none">Выкл — быстрее всего</option>
-              <option value="low">Низкая — быстро</option>
-              <option value="medium">Средняя</option>
-              <option value="high">Высокая — вдумчиво, медленно</option>
-              <option value="max">Максимальная — очень медленно</option>
-            </select>
-            <EffortStatus />
-            <p className="text-xs text-gray-500 mt-1">
-              Для «думающих» моделей (Gemini 3 и 4, o-серия): меньше — заметно быстрее ответ. Именно
-              скрытое «размышление» даёт задержку в десятки секунд. «Авто» = как у провайдера (у
-              thinking-моделей это медленно). Если провайдер не понимает параметр — оставьте «Авто».
-            </p>
-            <p className="text-xs text-amber-300/80 mt-1">
-              У части моделей размышление не выключается совсем: <b>Gemini 3</b> (ступени низкая /
-              средняя / высокая, по умолчанию средняя), <b>Gemini 4</b> — Argon и Carbon (низкая / средняя /
-              высокая, по умолчанию средняя), Hydrogen и Neon (ещё и сверхвысокая xhigh, по умолчанию
-              высокая): «Выкл» им уходит как самая низкая ступень low, «Максимальная» — как xhigh у
-              Hydrogen и Neon и high у Argon и Carbon. GLM-5.x, Kimi, DeepSeek-R1 — низкая / высокая / максимальная. На «Выкл» движок сначала просит провайдера выключить думалку
-              совсем (часть прокси и провайдеров, например Together, это умеют) и смотрит на ответ:
-              выключилась — дальше ходы без неё; нет — шлёт самую низкую ДОПУСТИМУЮ ступень. Выученное
-              запоминается, лишних запросов потом нет.
-            </p>
-            <p className="text-xs text-amber-300/80 mt-1">
-              А вот «Авто» на такой модели означает НЕ «побыстрее», а её собственный дефолт: Gemini 3
-              думает над каждым ходом на среднем уровне, GLM — на максимальном. Ответ идёт заметно
-              дольше, и на экране при этом пусто: свои мысли эти шлюзы наружу не отдают. Если Gemini
-              вдруг стала «вечной» — проверьте, что здесь не «Авто», и нажмите «Забыть выученное про
-              модели» в «Подключении к ИИ».
-            </p>
-          </div>
           <GuidedThinkingField cfg={cfg} patch={patch} isRp={isRp} preset={preset} />
           <BanWordsField cfg={cfg} patch={patch} />
           <Field label="Язык повествования (язык текста истории, не интерфейса)">
@@ -796,111 +709,6 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
                 </button>
               ))}
             </div>
-          </Field>
-          <Field label={`Температура: ${cfg.temperature.toFixed(2)}`}>
-            <input
-              type="range"
-              min={0}
-              max={1.5}
-              step={0.05}
-              className="w-full"
-              value={cfg.temperature}
-              onChange={(e) => patch({ temperature: Number(e.target.value) })}
-            />
-          </Field>
-
-          {/* ШТРАФЫ ЗА ПОВТОР — рядом с температурой и на ЛЮБОМ профиле: заедание
-              фраз бывает не только у DeepSeek, а лечится это одними и теми же
-              ручками. «—» значит «не шлём вовсе»: у части шлюзов явный ноль и
-              отсутствие параметра — не одно и то же. */}
-          <PenaltyField
-            label="Штраф за частоту"
-            value={cfg.frequencyPenalty}
-            onChange={(frequencyPenalty) => patch({ frequencyPenalty })}
-            hint="Растёт с числом повторов токена. ОСТОРОЖНО: точки и запятые повторяются чаще всего, и на больших значениях к концу длинного хода модель перестаёт их ставить. Выше 0.3 не поднимайте без нужды."
-          />
-          <PenaltyField
-            label="Штраф за присутствие"
-            value={cfg.presencePenalty}
-            onChange={(presencePenalty) => patch({ presencePenalty })}
-            hint="Ровный штраф за уже использованное слово, без накопления. Против заезженных формулировок безопаснее предыдущего — знаки препинания от него не страдают."
-          />
-          <PenaltyField
-            label="top_p (ядерная выборка)"
-            value={cfg.topP}
-            min={0}
-            max={1}
-            step={0.05}
-            onChange={(topP) => patch({ topP })}
-            hint="Крутить ВМЕСТЕ с температурой не стоит: оба режут один и тот же хвост распределения. Меняйте что-то одно."
-          />
-          <Field label={`После свёртки оставлять: ${cfg.liveWindow} ${cfg.liveWindow === 1 ? 'обмен' : cfg.liveWindow < 5 ? 'обмена' : 'обменов'} (${cfg.liveWindow * 2} сообщ.)`}>
-            <input
-              type="range"
-              min={1}
-              max={30}
-              step={1}
-              className="w-full nf-live-window"
-              value={cfg.liveWindow}
-              onChange={(e) => patch({ liveWindow: Number(e.target.value) })}
-            />
-            <p className="text-[11px] text-gray-500 mt-1">
-              Как это работает: история копится дословно, пока весь запрос (пресет, анкеты, лорбук, память и
-              переписка) не подойдёт к бюджету контекста. Тогда после ответа в фоне пишется саммари: старое
-              уходит в главу меморибука, а дословно остаются последние {cfg.liveWindow * 2} сообщ. — и история
-              снова копится до потолка. Обмен — ваш ход и ответ модели. Меньше остаток — дольше до следующей
-              свёртки и лучше работает кэш провайдера; больше — модели виднее ход сцены прямо перед свёрткой.
-              Сколько осталось до свёртки — в счётчике токенов вверху игры.
-            </p>
-          </Field>
-          <Field label={`Бюджет контекста: ${cfg.contextBudget} ток. (жёсткий потолок запроса)`}>
-            <input
-              type="range"
-              min={4000}
-              max={200000}
-              step={2000}
-              className="w-full"
-              value={cfg.contextBudget}
-              onChange={(e) => patch({ contextBudget: Number(e.target.value) })}
-            />
-            <p className="text-[11px] text-gray-500 mt-1">
-              Он же задаёт, сколько истории живёт дословно: как только живая история перестаёт
-              помещаться в свободное место бюджета, память сворачивается в главу меморибука — раньше,
-              чем хоть один ход выпадет из контекста. «После свёртки оставлять» выше — сколько обменов
-              остаётся сразу после свёртки; между свёртками их копится больше, насколько хватит бюджета.
-            </p>
-            <div className="flex gap-2 mt-2 flex-wrap">
-              {BUDGET_PRESETS.map((b) => (
-                <button
-                  key={b.value}
-                  className={`chip !px-3 !py-1.5 text-xs ${cfg.contextBudget === b.value ? 'bg-accent2 text-white' : ''}`}
-                  onClick={() => patch({ contextBudget: b.value })}
-                  title={b.hint}
-                >
-                  {b.name}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-gray-500 mt-2">
-              {BUDGET_PRESETS.map((b) => `${b.name} (${b.value / 1000}k) — ${b.hint}`).join(' · ')}
-            </p>
-            <p className="text-[11px] text-gray-500 mt-1">
-              <b>Почему первые ходов сорок игра отвечает быстрее.</b> Ничего не ломается: запрос
-              растёт вместе с историей, пока не упрётся в этот потолок, и дальше держится ровно.
-              Замер на типичном проекте: ход 5 — 18 тыс. токенов, ход 30 — 61 тыс., ход 45 — 80 тыс.,
-              и с этого места до трёхсотого хода те же 79 тыс. Ждать приходится примерно во столько
-              же раз дольше, во сколько вырос запрос. Хотите одинаковое время с самой первой сцены —
-              ставьте бюджет ниже: он упрётся в потолок сразу.
-            </p>
-            <p className="text-[11px] text-gray-500 mt-1">
-              Дефолт 80 000 — это запрос примерно на 45–80 тыс. токенов, то есть нужна модель со
-              128k контекста (Gemini, Claude, GPT-4o и новее). Если провайдер отвечает «не
-              помещается в контекст» — снизьте бюджет. Выше ~120 000 прибавка почти незаметна.
-            </p>
-            <ExactTokensNote />
-            <p className="text-[11px] text-gray-500 mt-1">
-              Состав запроса и счёт провайдера — по нажатию на счётчик вверху.
-            </p>
           </Field>
         </div>
       </div>
@@ -979,6 +787,240 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
 
 // Счётчик размера контекста (перенесён из плеера сюда). Считает по текущей игре,
 // если она открыта; иначе — подсказка. Порог = бюджет контекста из пресета.
+
+// ПАРАМЕТРЫ ЗАПРОСА К МОДЕЛИ — в розетке («Подключение к ИИ» → Основное), а не в
+// пресете: это не содержание промпта, а то, как и сколько шлём модели. Хранятся
+// там же, где раньше (настройки пресета), — переехало только место в интерфейсе.
+export function GenerationSettings() {
+  const cfg = usePresetSettings((s) => s.settings);
+  const patch = (p: Partial<PresetSettings>) => usePresetSettings.getState().patch(p);
+  const mode: NarrativeMode = useAppMode((s) => s.mode) ?? 'vn';
+  const isRp = mode === 'rp';
+  const alt = activeAltPreset(cfg, mode);
+  return (
+    <div className="space-y-4">
+      <div className="card !bg-panel2">
+        <div className="flex items-center justify-between mb-3 gap-2">
+          <h4 className="font-semibold">Контекст и токены</h4>
+          <ContextSizeBadge />
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label={`После свёртки оставлять: ${cfg.liveWindow} ${cfg.liveWindow === 1 ? 'обмен' : cfg.liveWindow < 5 ? 'обмена' : 'обменов'} (${cfg.liveWindow * 2} сообщ.)`}>
+            <input
+              type="range"
+              min={1}
+              max={30}
+              step={1}
+              className="w-full nf-live-window"
+              value={cfg.liveWindow}
+              onChange={(e) => patch({ liveWindow: Number(e.target.value) })}
+            />
+            <p className="text-[11px] text-gray-500 mt-1">
+              Как это работает: история копится дословно, пока весь запрос (пресет, анкеты, лорбук, память и
+              переписка) не подойдёт к бюджету контекста. Тогда после ответа в фоне пишется саммари: старое
+              уходит в главу меморибука, а дословно остаются последние {cfg.liveWindow * 2} сообщ. — и история
+              снова копится до потолка. Обмен — ваш ход и ответ модели. Меньше остаток — дольше до следующей
+              свёртки и лучше работает кэш провайдера; больше — модели виднее ход сцены прямо перед свёрткой.
+              Сколько осталось до свёртки — в счётчике токенов вверху игры.
+            </p>
+          </Field>
+          <Field label={`Бюджет контекста: ${cfg.contextBudget} ток. (жёсткий потолок запроса)`}>
+            <input
+              type="range"
+              min={4000}
+              max={200000}
+              step={2000}
+              className="w-full"
+              value={cfg.contextBudget}
+              onChange={(e) => patch({ contextBudget: Number(e.target.value) })}
+            />
+            <p className="text-[11px] text-gray-500 mt-1">
+              Он же задаёт, сколько истории живёт дословно: как только живая история перестаёт
+              помещаться в свободное место бюджета, память сворачивается в главу меморибука — раньше,
+              чем хоть один ход выпадет из контекста. «После свёртки оставлять» выше — сколько обменов
+              остаётся сразу после свёртки; между свёртками их копится больше, насколько хватит бюджета.
+            </p>
+            <div className="flex gap-2 mt-2 flex-wrap">
+              {BUDGET_PRESETS.map((b) => (
+                <button
+                  key={b.value}
+                  className={`chip !px-3 !py-1.5 text-xs ${cfg.contextBudget === b.value ? 'bg-accent2 text-white' : ''}`}
+                  onClick={() => patch({ contextBudget: b.value })}
+                  title={b.hint}
+                >
+                  {b.name}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-gray-500 mt-2">
+              {BUDGET_PRESETS.map((b) => `${b.name} (${b.value / 1000}k) — ${b.hint}`).join(' · ')}
+            </p>
+            <p className="text-[11px] text-gray-500 mt-1">
+              <b>Почему первые ходов сорок игра отвечает быстрее.</b> Ничего не ломается: запрос
+              растёт вместе с историей, пока не упрётся в этот потолок, и дальше держится ровно.
+              Замер на типичном проекте: ход 5 — 18 тыс. токенов, ход 30 — 61 тыс., ход 45 — 80 тыс.,
+              и с этого места до трёхсотого хода те же 79 тыс. Ждать приходится примерно во столько
+              же раз дольше, во сколько вырос запрос. Хотите одинаковое время с самой первой сцены —
+              ставьте бюджет ниже: он упрётся в потолок сразу.
+            </p>
+            <p className="text-[11px] text-gray-500 mt-1">
+              Дефолт 80 000 — это запрос примерно на 45–80 тыс. токенов, то есть нужна модель со
+              128k контекста (Gemini, Claude, GPT-4o и новее). Если провайдер отвечает «не
+              помещается в контекст» — снизьте бюджет. Выше ~120 000 прибавка почти незаметна.
+            </p>
+            <ExactTokensNote />
+            <p className="text-[11px] text-gray-500 mt-1">
+              Состав запроса и счёт провайдера — по нажатию на счётчик вверху.
+            </p>
+          </Field>
+          <MaxOutputField cfg={cfg} patch={patch} mode={mode} />
+        </div>
+      </div>
+      <div className="card !bg-panel2">
+        <h4 className="font-semibold mb-3">Размышление и выборка</h4>
+        {alt && alt.source !== 'omaya' && (
+          <p className="text-[11px] text-amber-300 mb-3 nf-alt-sampling">
+            Сейчас выбран пресет «{alt.name}» — температуру, top_p и штрафы задаёт он (в его карточке во вкладке
+            пресета). Значения ниже работают, когда выбран стандартный пресет.
+          </p>
+        )}
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="sm:col-span-2">
+            <label className="label">Глубина размышления модели (reasoning)</label>
+            {cfg.guidedThinking && (
+              <p className="text-xs text-gray-400 mb-1 nf-effort-guided">
+                «Управляемое размышление» (ниже) на эту ступень не влияет: уходит ровно то, что выбрано здесь.
+              </p>
+            )}
+            <select
+              className="input !py-1 nf-effort-select"
+              value={cfg.reasoningEffort ?? ''}
+              onChange={(e) =>
+                patch({
+                  reasoningEffort: (e.target.value || undefined) as PresetSettings['reasoningEffort'],
+                  reasoningAuto: e.target.value ? undefined : true,
+                })
+              }
+            >
+              <option value="">Авто (как у провайдера)</option>
+              <option value="none">Выкл — быстрее всего</option>
+              <option value="low">Низкая — быстро</option>
+              <option value="medium">Средняя</option>
+              <option value="high">Высокая — вдумчиво, медленно</option>
+              <option value="max">Максимальная — очень медленно</option>
+            </select>
+            <EffortStatus />
+            <p className="text-xs text-gray-500 mt-1">
+              Для «думающих» моделей (Gemini 3 и 4, o-серия): меньше — заметно быстрее ответ. Именно
+              скрытое «размышление» даёт задержку в десятки секунд. «Авто» = как у провайдера (у
+              thinking-моделей это медленно). Если провайдер не понимает параметр — оставьте «Авто».
+            </p>
+            <p className="text-xs text-amber-300/80 mt-1">
+              У части моделей размышление не выключается совсем: <b>Gemini 3</b> (ступени низкая /
+              средняя / высокая, по умолчанию средняя), <b>Gemini 4</b> — Argon и Carbon (низкая / средняя /
+              высокая, по умолчанию средняя), Hydrogen и Neon (ещё и сверхвысокая xhigh, по умолчанию
+              высокая): «Выкл» им уходит как самая низкая ступень low, «Максимальная» — как xhigh у
+              Hydrogen и Neon и high у Argon и Carbon. GLM-5.x, Kimi, DeepSeek-R1 — низкая / высокая / максимальная. На «Выкл» движок сначала просит провайдера выключить думалку
+              совсем (часть прокси и провайдеров, например Together, это умеют) и смотрит на ответ:
+              выключилась — дальше ходы без неё; нет — шлёт самую низкую ДОПУСТИМУЮ ступень. Выученное
+              запоминается, лишних запросов потом нет.
+            </p>
+            <p className="text-xs text-amber-300/80 mt-1">
+              А вот «Авто» на такой модели означает НЕ «побыстрее», а её собственный дефолт: Gemini 3
+              думает над каждым ходом на среднем уровне, GLM — на максимальном. Ответ идёт заметно
+              дольше, и на экране при этом пусто: свои мысли эти шлюзы наружу не отдают. Если Gemini
+              вдруг стала «вечной» — проверьте, что здесь не «Авто», и нажмите «Забыть выученное про
+              модели» в «Подключении к ИИ».
+            </p>
+          </div>
+          <Field label={`Температура: ${cfg.temperature.toFixed(2)}`}>
+            <input
+              type="range"
+              min={0}
+              max={1.5}
+              step={0.05}
+              className="w-full"
+              value={cfg.temperature}
+              onChange={(e) => patch({ temperature: Number(e.target.value) })}
+            />
+          </Field>
+
+          {/* ШТРАФЫ ЗА ПОВТОР — рядом с температурой и на ЛЮБОМ профиле: заедание
+              фраз бывает не только у DeepSeek, а лечится это одними и теми же
+              ручками. «—» значит «не шлём вовсе»: у части шлюзов явный ноль и
+              отсутствие параметра — не одно и то же. */}
+          <PenaltyField
+            label="Штраф за частоту"
+            value={cfg.frequencyPenalty}
+            onChange={(frequencyPenalty) => patch({ frequencyPenalty })}
+            hint="Растёт с числом повторов токена. ОСТОРОЖНО: точки и запятые повторяются чаще всего, и на больших значениях к концу длинного хода модель перестаёт их ставить. Выше 0.3 не поднимайте без нужды."
+          />
+          <PenaltyField
+            label="Штраф за присутствие"
+            value={cfg.presencePenalty}
+            onChange={(presencePenalty) => patch({ presencePenalty })}
+            hint="Ровный штраф за уже использованное слово, без накопления. Против заезженных формулировок безопаснее предыдущего — знаки препинания от него не страдают."
+          />
+          <PenaltyField
+            label="top_p (ядерная выборка)"
+            value={cfg.topP}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(topP) => patch({ topP })}
+            hint="Крутить ВМЕСТЕ с температурой не стоит: оба режут один и тот же хвост распределения. Меняйте что-то одно."
+          />
+        </div>
+      </div>
+      <div className="card !bg-panel2">
+        <h4 className="font-semibold mb-1">Обработка промпта</h4>
+        <p className="text-xs text-gray-500 mb-2">
+          Как собранный запрос приводится к форме, которую принимает ваш шлюз. Меняйте, только
+          если провайдер отвечает ошибкой формата: почти всем подходит «Склейка ролей», а Claude
+          и Gemini напрямую иногда требуют «Строгую».
+        </p>
+        <select
+          className="input !py-1"
+          value={cfg.promptProcessing}
+          onChange={(e) => patch({ promptProcessing: e.target.value as PromptProcessing })}
+        >
+          {PROMPT_PROCESSING_LABELS.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+        <p className="text-[11px] text-gray-500 mt-1">
+          {PROMPT_PROCESSING_LABELS.find((m) => m.id === cfg.promptProcessing)?.hint}
+        </p>
+        <p className="text-[11px] text-gray-500 mt-1">
+          Для семейства GLM (z-ai) в РП обычно советуют «Полустрогую» — это то же, что
+          «Semi-strict (alternating roles)» в Таверне: на ней китайские шлюзы стабильнее держат
+          инструкции.
+        </p>
+        {isRp && (
+          <label className="flex items-start gap-2 mt-3 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={cfg.streamingEnabled}
+              onChange={(e) => patch({ streamingEnabled: e.target.checked })}
+            />
+            <span>
+              Стриминг ответа
+              <span className="block text-[11px] text-gray-500">
+                Текст появляется по мере генерации, а не целиком в конце. Выключите, если конкретный
+                шлюз на потоке ведёт себя хуже (чаще рвётся, режет ответ) — тогда ход придёт обычным
+                запросом, как в новелле.
+              </span>
+            </span>
+          </label>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ContextSizeBadge() {
   const project = usePlayerStore((s) => s.project);
   const state = usePlayerStore((s) => s.state);

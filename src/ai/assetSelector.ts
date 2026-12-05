@@ -1,4 +1,5 @@
 import type { Project, RuntimeState, AiTurn, Beat } from '../shared/types';
+import { assetSelectorFor } from './sideConnections';
 import { EMOTIONS, EMOTION_LABELS, AUDIO_MOODS, AUDIO_MOOD_LABELS } from '../shared/types';
 import { characterOutfits, defaultOutfitTag, hasExtraOutfits } from '../shared/outfits';
 import { runCompletionWith } from './providers';
@@ -110,8 +111,8 @@ async function selectLocal(project: Project, turn: AiTurn): Promise<Selection> {
 // ---- Отдельное подключение: один компактный классифицирующий запрос к дешёвой
 // модели. Возвращает JSON, который мы валидируем по закрытым спискам. ----
 async function selectCustom(project: Project, turn: AiTurn): Promise<Selection> {
-  const conn = project.aiConfig.assetSelector?.customApi;
-  if (!conn) throw new Error('custom source without connection');
+  const conn = assetSelectorFor(project).conn;
+  if (!conn?.baseUrl) throw new Error('custom source without connection');
   const charById = new Map(project.characters.map((c) => [c.id, c]));
   const scene = sceneText(turn);
 
@@ -166,8 +167,8 @@ export async function selectAssets(
   _state: RuntimeState,
   turn: AiTurn
 ): Promise<AiTurn> {
-  const cfg = project.aiConfig.assetSelector;
-  if (!cfg || cfg.source === 'main') return turn;
+  const cfg = assetSelectorFor(project);
+  if (cfg.source === 'main') return turn;
   const started = Date.now();
   try {
     const sel = cfg.source === 'local' ? await selectLocal(project, turn) : await selectCustom(project, turn);
