@@ -43,7 +43,15 @@ function blockHeader(upTo: string): string {
 }
 
 /** Запрос хода рассказчика: сравнить с прошлым и запомнить. */
-export function probePrefix(model: string, messages: Msg[]): PrefixReport {
+export function probePrefix(model: string, sent: Msg[]): PrefixReport {
+  // Сравниваем так, как запрос видит провайдер: шлюзы поднимают ВСЕ system-сообщения
+  // в системную инструкцию — в начало, перед историей. system-вставка ниже истории
+  // на деле стоит наверху, и если она меняется, кэш ломается с самого начала.
+  const sys = sent.filter((m) => m.role === 'system');
+  const firstSysLen = sys.length ? asText(sys[0].content).length : 0;
+  const messages: Msg[] = sys.length
+    ? [{ role: 'system', content: sys.map((m) => asText(m.content)).join('\n\n') }, ...sent.filter((m) => m.role !== 'system')]
+    : sent;
   const segs = messages.map((m) => `${m.role}\u0000${asText(m.content)}`);
   const labels = messages.map((m, i) => (m.role === 'system' && i === 0 ? 'системная часть (пресет, мир, персонажи…)' : `сообщение ${i + 1} (${m.role})`));
   // Тот же запрос ещё раз (повтор после ошибки, откат с потока) — это не новый ход.
@@ -66,14 +74,32 @@ export function probePrefix(model: string, messages: Msg[]): PrefixReport {
       if (a !== undefined) while (k < a.length && k < b.length && a[k] === b[k]) k++;
       sharedChars += k;
       where = labels[i];
-      tail = i >= prev.segs.length - 2 && i > 0;
+      // Хвост — всё, что в прошлом запросе шло после последнего ответа модели:
+      // ход игрока, живой блок, вставки, директивы. Там расхождение — норма.
+      const lastAsst = prev.segs.map((x) => x.startsWith('assistant\u0000')).lastIndexOf(true);
+      tail = i > 0 && (lastAsst >= 0 ? i > lastAsst : i >= prev.segs.length - 2);
       // Сообщение просто дописано в конец (прошлый запрос короче) — это не поломка.
       if (a === undefined) where = undefined;
       else {
         // В системной части — какой именно блок: ближайший заголовок над местом.
         if (i === 0 && messages[0].role === 'system') {
+          const at = Math.max(0, k - b.indexOf('\u0000') - 1);
           const head = blockHeader(b.slice(b.indexOf('\u0000') + 1, Math.max(0, k)));
-          if (head) where = `системная часть, блок «${head}»`;
+          if (sys.length > 1 && at > firstSysLen) {
+            // Какая именно вставка: ищем ту, в чей текст попало место расхождения.
+            let pos = firstSysLen + 2;
+            let name = '';
+            for (const m of sys.slice(1)) {
+              const t = asText(m.content);
+              if (at < pos + t.length) {
+                name = t.split('\n')[0].slice(0, 50);
+                break;
+              }
+              pos += t.length + 2;
+            }
+            where = `system-вставка ниже истории${name ? ` «${name}»` : ''} — шлюз поднимает её наверх, перед историей`;
+          }
+          else if (head) where = `системная часть, блок «${head}»`;
         }
         before = snippet(a.split('\u0000').slice(1).join('\u0000'), Math.max(0, k - a.indexOf('\u0000') - 1));
         after = snippet(b.split('\u0000').slice(1).join('\u0000'), Math.max(0, k - b.indexOf('\u0000') - 1));

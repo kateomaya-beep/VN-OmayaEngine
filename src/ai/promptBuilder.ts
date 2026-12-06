@@ -1687,6 +1687,11 @@ export async function buildRequest(
     ...depthBlocks,
     ...blocks.map((b) => ({ depth: Math.max(0, Math.floor(b.depth)), msg: { role: 'user' as const, content: expandMacros(b.content, ctx) } })),
   ];
+  // Режим кэша: вставка на глубину N каждый ход съезжает внутри истории (история
+  // растёт, а вставка держится в N сообщениях от конца) — и ломает кэш истории
+  // с этого места. Поэтому все вставки — сразу после истории (глубина 1), а
+  // вставленные «после хода» (0) остаются там же.
+  if (cacheMode) for (const x of injections) x.depth = Math.min(x.depth, 1);
   if (injections.length) {
     const base = withMove.splice(0);
     const at = (d: number) => injections.filter((x) => Math.min(x.depth, base.length) === d).map((x) => x.msg);
@@ -1696,6 +1701,14 @@ export async function buildRequest(
   // Живой блок — сразу перед запиской OOC (или ходом), после вставок на глубину:
   // глубина считается по ленте без него, как и раньше.
   if (liveText) withMove.splice(withMove.indexOf(oocMsg ?? moveMsg), 0, { role: 'user', content: liveText });
+  // Режим кэша: ни одного system-сообщения после начала. Шлюзы (и Gemini, и Claude)
+  // поднимают ВСЕ system-сообщения в системную инструкцию — то есть ПЕРЕД историей.
+  // Меняющийся блок с ролью system ниже истории (кубик пульса, свой тумблер с
+  // макросом) менял тогда самое начало запроса, и история не кэшировалась вовсе.
+  // Здесь он остаётся там, где стоял, но обычным сообщением.
+  if (cacheMode) {
+    for (let i = 0; i < withMove.length; i++) if (withMove[i].role === 'system') withMove[i] = { ...withMove[i], role: 'user' };
+  }
 
   // ХВОСТ ПОСЛЕ ХОДА ИГРОКА — ОДНИМ сообщением. Раньше заметки, директива события,
   // реролл и ремайндер шли 2–4 ОТДЕЛЬНЫМИ user-сообщениями, и ход игрока оказывался
