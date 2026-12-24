@@ -5,7 +5,7 @@ import { importOwnPreset } from '../src/ai/presetTransfer';
 import { normalizeAltPresets } from '../src/ai/altPresets';
 import { defaultOpenWorldPreset, isOpenWorldV1, isUntouchedV1, openWorldBlockContent } from '../src/ai/openWorldPreset';
 import { defaultRpPreset } from '../src/ai/rpPreset';
-import { moveInFlow, placeBlocks } from '../src/ai/presetLayout';
+import { moveInFlow, placeBlocks, toggleBlock } from '../src/ai/presetLayout';
 import { usePresetSettings } from '../src/ai/presetSettings';
 import { useModelControl } from '../src/ai/modelControl';
 import { useRequestTrace } from '../src/ai/requestTrace';
@@ -308,5 +308,21 @@ it('серая мораль: правило, шаг плана и напомин
   useOpenWorld((b) => (b.builtinKey === 'rp_ow_grey' ? { ...b, enabled: false } : b));
   const off = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
   for (const s of marks) expect(off).not.toContain(s);
+  patch({ activeRpPreset: '', altRpPresets: [] });
+});
+
+it('лёгкий режим выключен по умолчанию и меняется местами с серой моралью', async () => {
+  const g = game();
+  const fresh = defaultOpenWorldPreset().blocks;
+  const by = (bs: typeof fresh, k: string) => bs.find((b) => b.builtinKey === k)!;
+  expect(by(fresh, 'rp_ow_light').enabled).toBe(false);
+  const light = toggleBlock(fresh, by(fresh, 'rp_ow_light').id, true);
+  expect([by(light, 'rp_ow_light').enabled, by(light, 'rp_ow_grey').enabled]).toEqual([true, false]);
+  const none = toggleBlock(light, by(light, 'rp_ow_light').id, false);
+  expect([by(none, 'rp_ow_light').enabled, by(none, 'rp_ow_grey').enabled]).toEqual([false, false]);
+  useOpenWorld((b) => ({ ...b, enabled: by(light, b.builtinKey!).enabled }));
+  const req = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
+  for (const s of ['Light mode.', '. SPARK:', 'a light, warm scene']) expect(req).toContain(s);
+  for (const s of ['Grey morality.', '. EDGE:', 'villains stay dangerous']) expect(req).not.toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });

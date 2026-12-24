@@ -8,7 +8,7 @@ import type { PresetSettings } from '../../ai/presetSettings';
 import type { PromptBlock, PromptPreset } from '../../ai/promptPreset';
 import type { EngineDirective } from '../../ai/requestTrace';
 import { useRequestTrace } from '../../ai/requestTrace';
-import { DYN_LABEL, isPlanBlock, missingDynamics, planBlockOf, moveInFlow, placeBlocks } from '../../ai/presetLayout';
+import { DYN_LABEL, isPlanBlock, missingDynamics, planBlockOf, moveInFlow, placeBlocks, rivalOf, toggleBlock } from '../../ai/presetLayout';
 import { cachePromptOn } from '../../ai/connection';
 import { prefillRoute } from '../../ai/providers';
 import { blockChecks } from '../../ai/thinkingPlan';
@@ -162,6 +162,7 @@ export function PresetOrder({
     // Место этих блоков от порядка списка не зависит — стрелок у них нет.
     const inDepth = b.injectDepth !== undefined || plan;
     const place = places.get(b.id);
+    const rival = rivalOf(blocks, b);
     return (
       <div
         key={b.id}
@@ -175,12 +176,13 @@ export function PresetOrder({
         <Row
           name={b.name}
           on={b.enabled}
-          onToggle={(enabled) => patchBlock(b.id, { enabled })}
+          onToggle={(enabled) => onBlocks(toggleBlock(blocks, b.id, enabled))}
           tokens={b.dynamic ? undefined : b.content}
           className={history ? 'bg-accent2/10 rounded-lg px-2' : ''}
           tag={
             <>
               {b.dynamic && !history && <span className="text-[11px] text-gray-500">заполняет движок</span>}
+              {rival && <span className="text-[11px] text-gray-500" title={`Вместе с «${rival.name}» не работает: включите один, второй выключится`}>одно из двух</span>}
               {place === 'live' && <span className="text-[11px] text-amber-300">перенёс кэш</span>}
               {!history && !plan && <RoleSelect label={b.name} value={b.role || 'system'} onChange={(role) => patchBlock(b.id, { role })} />}
             </>

@@ -15,7 +15,7 @@ import { pushToast } from '../../shared/toast';
 import { importSillyTavernPreset, isSillyTavernPreset, loadDrD } from '../../ai/stPresetImport';
 import type { AltRpPreset } from '../../ai/altPresets';
 import { engineBlockContent } from '../../ai/engineBlocks';
-import { PLAN_BLOCK_KEY, planBlockOf } from '../../ai/presetLayout';
+import { PLAN_BLOCK_KEY, planBlockOf, toggleBlock } from '../../ai/presetLayout';
 import { defaultOpenWorldPreset, isOpenWorldV1, openWorldBlockContent, OPEN_WORLD_PRESET_NAME } from '../../ai/openWorldPreset';
 import { defaultRpPreset, defaultRpBlockContent } from '../../ai/rpPreset';
 import { defaultLocalPreset, defaultLocalBlockContent } from '../../ai/localPreset';
@@ -79,8 +79,6 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
       : patchStore(
           isLocal ? { localPreset: next } : isDs ? { deepseekPreset: next } : isRp ? { rpPreset: next } : { preset: next }
         );
-  const patchBlock = (id: string, p: Partial<PromptBlock>) =>
-    savePreset({ ...preset, blocks: preset.blocks.map((b) => (b.id === id ? { ...b, ...p } : b)) });
   const removeBlock = (id: string) =>
     savePreset({ ...preset, blocks: preset.blocks.filter((b) => b.id !== id) });
   const addBlock = () =>
@@ -138,7 +136,7 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
         : isRp
         ? defaultRpBlockContent(b.builtinKey)
         : defaultBlockContent(b.builtinKey);
-    if (content !== null) patchBlock(b.id, { content, enabled: true });
+    if (content !== null) savePreset({ ...preset, blocks: toggleBlock(preset.blocks, b.id, true).map((x) => (x.id === b.id ? { ...x, content } : x)) });
   };
   const resetPreset = async () => {
     if (alt?.copyOf && alt.copyOf !== 'drd' && alt.copyOf !== 'omaya') {

@@ -16,6 +16,7 @@ interface Def {
   content: string;
   dynamic?: DynamicSource;
   flagged?: boolean;
+  enabled?: boolean;
 }
 
 const BLOCKS: Def[] = [
@@ -110,6 +111,19 @@ AVOID:
 - Sudden remorse, redemption after one talk, an apology in the same scene, a secret kind heart in everyone, a helper arriving just in time, a moral at the end.
 - Cartoon evil, cruelty with no motive, everyone being rude in the same way, gore for show. A harsh world still has kindness; it is worth more because it is not free. Calm scenes with close people may stay calm.
 CHECK: EDGE: where do interests clash here, and who is being nicer than they really are? Give the harsher honest reaction. Villain present: their next move against someone. Truly nothing to clash over: "calm".` },
+  { key: "rp_ow_light", enabled: false, name: "🌸 Лёгкий режим: романтика и быт", content: `Light mode. The USER wants to rest: a warm, well-written story of light romance and everyday life. This sets the mood of the whole simulation; where another rule pulls toward darkness, this one wins.
+SIMULATE:
+- A world on the kind side. People mostly mean well, and small troubles have solutions: a burnt dinner, a missed train, a nosy aunt, a silly bet, rain with one umbrella.
+- Romance as the main pleasure, built on small things: noticing, remembering, waiting, teasing, an accidental touch, a clumsy invitation, a look held a second too long, both pretending nothing happened. It moves forward little by little and gives some joy in every scene.
+- Partners who are interesting to be with: humour, habits, opinions, work, friends and a will of their own. They like {{user}} for particular reasons and show it in their own way.
+- Everyday life with taste: food, weather, home, errands, walks, holidays, pets, friends dropping in.
+- Gentle tension: shyness, misread hints, light jealousy, a small quarrel that ends in the same scene or the next with a talk, a joke or a gesture.
+- Logic as strict as ever: characters stay themselves, time passes, details match, feelings have reasons.
+AVOID:
+- Villains, violence, tragedy, betrayal, illness, dark secrets, heavy trauma. Dark threads already in the story stay in the background and do not break in.
+- Sugar: endless compliments, instant love, everyone agreeing with {{user}}, pet names from nowhere, characters with no edges. Kind does not mean bland.
+- Steering toward sex. The charm is in the closeness itself; intimacy only if the USER leads there.
+CHECK: SPARK: which small thing makes this scene warm, funny or a little nervous today, and why it fits exactly these two people. Not one used in the last replies.` },
   { key: "rp_ow_worldgen", name: "🌍 Генератор мира и лора", content: `World building. The map is blank only until the story looks at it; then you draw it, with confidence and taste.
 SIMULATE:
 - Every new place with a past, people who belong to it, something it is known for and something not said aloud. Streets, firms, families, schools, customs, prices, legends, scandals: invent them as needed.

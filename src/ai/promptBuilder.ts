@@ -794,6 +794,10 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
     text: 'SIMULATE: people with faults and interests of their own; they refuse, lie, hold grudges; villains stay dangerous. AVOID: softening anyone without a cause, sudden remorse, quick forgiveness.',
   },
   {
+    keys: ['rp_ow_light'],
+    text: 'SIMULATE: a light, warm scene with romance in small things and people with characters of their own. AVOID: drama, villains, sugar, steering toward sex.',
+  },
+  {
     keys: ['rp_ow_npc'],
     text: 'SIMULATE: every new person with a want, a piece of past and a name no AI would pick first.',
   },
