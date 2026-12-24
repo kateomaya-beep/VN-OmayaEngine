@@ -779,8 +779,8 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
     // заканчивает вопросом. С этим тумблером — запрет писать за героя без паузы под него.
     keys: ['rp_ow_drive'],
     text:
-      "Never write the player's words, thoughts, actions or feelings, but do not wait for them either: the others act on their own and the scene moves. " +
-      'Last line = something happening, not a question or a pause that hands the turn to the player.',
+      "Never write the player's words, thoughts, actions or feelings, but do not wait for them either: the others live, talk and act on their own. Calm scenes stay calm: talk is enough. " +
+      'Last line = something this character says or does, not a question or a pause that hands the turn to the player.',
   },
   {
     // Пресет «Открытый мир»: без напоминания у хода модель к середине партии снова
@@ -1970,7 +1970,7 @@ export async function buildRequest(
           : 'Then close </thinking> and output the one JSON object, nothing after it.';
       tail.push(
         'План размышления и формат ответа',
-        `REASONING: start the reply with one <thinking></thinking> block, under ~${Math.max(60, planSteps(plan) * (planBlock ? 18 : 10))} words. One short line per step, in order, in the story language. ` +
+        `REASONING: start the reply with one <thinking></thinking> block, under ~${Math.max(60, planSteps(plan) * (planBlock ? 22 : 10))} words. One short line per step, in order, in the story language. ` +
           'Checklist, not prose: no drafting or rehearsing the scene, no second pass. Clean step → "clean"/"ok"; otherwise name the fix.\n' +
           [plan, after, lengthReminder, formatReminder].filter(Boolean).join('\n')
       );

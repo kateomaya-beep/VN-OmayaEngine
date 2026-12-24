@@ -1,8 +1,8 @@
-import { parsePresetJson, refreshBuiltins, type PromptPreset } from './promptPreset';
+import { parsePresetJson, type PromptPreset } from './promptPreset';
 import { normalizeRegexRules, type RegexRule } from './regexRules';
 import { ensureEngineBlocks } from './engineBlocks';
 import { insertMissingByOrder } from './storyModules';
-import { defaultOpenWorldPreset, isOpenWorldV1, isUntouchedV1, openWorldBlocks, OPEN_WORLD_OUTDATED, OPEN_WORLD_PRESET_NAME } from './openWorldPreset';
+import { defaultOpenWorldPreset, isOpenWorldV1, isUntouchedV1, openWorldBlocks, OPEN_WORLD_PRESET_NAME, refreshOpenWorld } from './openWorldPreset';
 
 // АЛЬТЕРНАТИВНЫЕ ПРЕСЕТЫ (РП и новелла). Наш пресет остаётся стандартным; рядом можно держать
 // чужие — импортированные из SillyTavern (например, Dr. D) — и переключаться между
@@ -72,8 +72,7 @@ export function normalizeAltPresets(raw: unknown): AltRpPreset[] {
               // Первая версия: нетронутая обновляется сама, с правками — остаётся
               // как есть (её блоки с новыми несовместимы), новую добавляют рядом.
               if (isOpenWorldV1(own)) return !copyOf && isUntouchedV1(own) ? { ...defaultOpenWorldPreset(), id: own.id, name: own.name } : own;
-              const fresh = openWorldBlocks();
-              return refreshBuiltins(insertMissingByOrder(own, fresh), fresh, OPEN_WORLD_OUTDATED);
+              return refreshOpenWorld(insertMissingByOrder(own, openWorldBlocks()));
             })()
           : ensureEngineBlocks({ ...preset, foreign: 'sillytavern' }, mode),
       regexRules: normalizeRegexRules(r.regexRules),

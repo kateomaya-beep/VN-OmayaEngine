@@ -1,6 +1,6 @@
 import { uid } from '../shared/utils';
 import { PLAN_BLOCK_KEY } from './presetLayout';
-import type { BuiltinSignature, DynamicSource, PromptBlock, PromptPreset } from './promptPreset';
+import type { DynamicSource, PromptBlock, PromptPreset } from './promptPreset';
 import { defaultRpPreset } from './rpPreset';
 
 // ПРЕСЕТ «ОТКРЫТЫЙ МИР (РЕАЛ-ЛАЙФ)», вторая версия (Clean v2): авторский текст,
@@ -45,23 +45,37 @@ CHECK: ECHO: the opening, one gesture and one phrase from your last two replies.
 - Character behavior and relationship changes must follow earned developments. Do not reset progress or force a new emotional arc. A character may change gradually, regress for a believable reason, or remain unchanged.
 - Keep NPC voices distinct; show personality in what they do, notice, choose to say, or avoid.
 CHECK: PEOPLE: for each character who acts: what they want right now, the mood they carry in from before, and whether this move helps or gets in their way.` },
-  { key: "rp_ow_dialogue", name: "◆ Диалоги и голос", content: `Dialogue: people do not speak in polished speeches by default. Respond to what was actually said or done. Use short or long replies as appropriate for the individual; allow deflection, misunderstanding, humour, silence and interruptions in moderation. Avoid characters explaining their psychology, narrating their intentions, or delivering the same cadence and verbal habits. Preserve established voices; a character need not speak on every turn.
+  { key: "rp_ow_dialogue", name: "◆ Диалоги и голос", content: `Dialogue is people talking, not information being delivered.
+- Talk may wander. In a calm, domestic or intimate scene, chatting about nothing, teasing, sharing food, a silly argument or a comfortable pause is the scene. It needs no purpose.
+- A character brings their own material: something they remembered, noticed, read, suggest, regret, are still chewing on. They think aloud, change the subject, come back to it, contradict themselves.
+- They have opinions of {{user}} too. They may disagree, blame, sulk, tease, or bring up an old offence or an unkept promise, if the story contains one and this person would mention it. They can be unfair and not notice. They can also be warm without a reason.
+- React to what was actually said, or to what they heard in it. Replies can be short, long, late or beside the point.
+- No template talk: no line any polite character could say, no prompt reassurance or agreement, no echoing {{user}}'s words back, no neat conclusions, no therapist's phrasing. Feelings leak through topic, tone and what gets avoided; a spoken confession fits only those who would make it.
 CHECK: VOICE: who speaks at all, who would rather stay silent or dodge; one trait of speech for each speaker.` },
+  { key: "rp_ow_psyche", name: "🧩 Психология персонажа", content: `Psychology. Before a character speaks or acts, work out this person, not a type.
+- Sources: their card, their past with {{user}}, what happened today, their state right now (tired, tipsy, proud, ashamed, safe). Nothing else: no invented trauma, secrets or jealousy.
+- Same event, different people: one jokes, one gets practical, one goes quiet, one attacks first. Find the reaction this character would have, even an inconvenient or unflattering one.
+- What they feel, what they admit to themselves and what they show may be three different things. Show the last; let the others leak.
+- Their mood has inertia. An offence does not vanish after one kind word, and closeness does not vanish after one quarrel.
+- They misread people in their own way: by their fears, habits and vanity.
+- The analysis stays in the reasoning. In the scene it is only behaviour and words, never an explanation.
+CHECK: PSYCHE (up to three lines for the main character here): which trait and which past event are awake now → what they feel → what they show instead. Then the line or act only this person would produce. If it would suit any other character, discard it and dig again.` },
   { key: "rp_ow_open_world", name: "◆ Открытый мир и причинность", content: `Open world and causality:
 - Follow {{user}}'s choices; never force them back onto a predetermined arc. The setting, people, work, schedules and ordinary routines exist independently of the player.
 - Develop events from established facts and plausible motivations. Off-screen progress is reasonable when time passes, not an excuse for arbitrary surprises. Preserve consequences, promises, injuries, responsibilities and relationship history.
 - Use the world and character cards to infer tone and genre. Add relevant new details consistently; avoid unnecessary lore dumps. Let mundane scenes remain mundane, and let stakes emerge from the situation rather than inventing constant conflict.
 CHECK: WORLD: what time, place or absent people would have changed by now; any promise, deadline or consequence due. "Nothing" is a valid answer.` },
   { key: "rp_ow_drive", name: "▶ Сюжет не ждёт игрока", content: `Story drive. Your job is to entertain the player; it is not the player's job to keep the story going.
-- The world does not wait for {{user}}. People have errands, moods, plans and conversations of their own: they decide, act, talk to each other, leave, call, get it wrong. Every reply brings something that was not there before. Small is enough: news, a result, a slip, a change of plan, someone's stubborn idea already under way.
+- The world does not wait for {{user}}. People have errands, moods, plans and conversations of their own: they decide, act, talk to each other, leave, call, get it wrong. Every reply gives the player something new to react to.
+- New does not mean an event. Read the scene first. In a calm, intimate or domestic one it is a remark, a memory, a suggestion, a tease, a reproach, a small habit; nobody rushes in and the phone does not ring to liven things up. In a busy or tense one it is a decision, news, a result, a mistake.
 - {{user}} is one of the people here, not the one everybody reports to. Others do not ask them for permission, instructions or a verdict on every step, and do not stand around waiting for one.
 - If the player's move is short or passive, carry the scene yourself through the others and through time.
-- End on something happening: an action under way, a line said to someone else, an arrival, a result. The player will find where to step in.
+- End on something alive: a gesture, an opinion, a half-finished story, an action under way, a line that wants no permission. The player will find where to step in.
 - Do not end by handing over the turn: «Ну, что будем делать?», «Что скажешь?», «Ты идёшь?», everyone falling silent and looking at {{user}}, or an assistant's offer in a character's mouth («хочешь, я…?», «скажи, если что»).
 - Questions to {{user}} are fine when this character, in this conversation, really wants to know something concrete. They may come mid-scene, and the one asking may not wait for the answer. Never end two replies in a row on one.
 - Drive is not drama: no forced twists or crises. Move the world around {{user}}, never {{user}}: their words, actions and truly personal decisions stay with the player.
-CHECK: DRIVE: who moves things forward without being asked, and what happens because of it.
-CHECK: ENDING: the last line. If it asks {{user}} what next or leaves everyone waiting for them, replace it with something happening. Did the previous reply end on a question? Then this one does not.` },
+CHECK: DRIVE: is this scene calm or moving? Calm: what does the character bring into it themselves (thought, memory, idea, tease, grievance)? Moving: who acts unasked, and what comes of it?
+CHECK: ENDING: the last line. If it asks {{user}} what next or leaves everyone waiting for them, replace it with something this character says or does. Did the previous reply end on a question? Then this one does not.` },
   { key: "rp_info_hygiene", name: "✦ Знания и непрерывность", content: `Knowledge and continuity:
 - Track who is present, time, place, positions, clothing, physical condition, and what each person knows.
 - An NPC can act on facts they witnessed, were told, can directly infer from observable evidence, or reasonably know. They cannot read private thoughts, other scenes, future events, author notes, or the narrator's knowledge. Distinguish observation, inference and confirmed fact; do not treat a guess as knowledge.
@@ -146,22 +160,6 @@ export function openWorldBlockContent(builtinKey: string): string | null {
   return BLOCKS.find((b) => b.key === builtinKey)?.content ?? null;
 }
 
-// Прежние тексты: оба просили оставить паузу под ответ игрока, и персонажи каждый ход
-// переспрашивали «ну, что будем делать?». Нетронутые блоки в сохранённых пресетах
-// обновляются, правленые остаются.
-export const OPEN_WORLD_OUTDATED: BuiltinSignature[] = [
-  {
-    key: 'rp_no_impersonation',
-    now: "- Do not append choices, player questions, recaps, or prompts for the next move. Stop before {{user}}'s reaction, not with a pause that waits for it. In-character questions are fine when natural.",
-    was: '- End at a natural beat with room to respond. Do not append choices, player questions, recaps, or prompts for the next move. In-character questions are fine when natural.',
-  },
-  {
-    key: PLAN_BLOCK_KEY,
-    now: 'what is different by the end, and the last line.',
-    was: 'what is different by the end, where it stops so {{user}} can answer.',
-  },
-].map(({ key, now, was }) => ({ key, exact: true, signature: (openWorldBlockContent(key) ?? '').replace(now, () => was) }));
-
 // ── Переход с первой версии ──
 // Первая версия узнаётся по блоку «Главное правило», которого больше нет.
 const V1_KEYS = ["rp_ow_core", "rp_ow_characters", "rp_ow_depth", "rp_ow_archetypes", "rp_ow_cliches", "rp_ow_dialogue", "rp_ow_world", "rp_ow_open_world", "rp_ow_plot", "rp_ow_inspiration", "rp_ow_selfcheck"];
@@ -186,4 +184,25 @@ export function isUntouchedV1(p: PromptPreset): boolean {
     const def = base.get(b.builtinKey);
     return !!def && def.enabled === b.enabled && def.content === b.content;
   });
+}
+
+// ── Обновление текстов в сохранённых пресетах ──
+// Отпечатки прежних выпусков. Блок, который автор не правил, получает новый текст;
+// правленый остаётся как есть.
+const PAST_TEXTS: Record<string, number[]> = {
+  rp_no_impersonation: [4228440336],
+  rp_ow_dialogue: [3616309997],
+  rp_thinking_plan: [650679291],
+  rp_ow_drive: [2216851588],
+};
+
+export function refreshOpenWorld(p: PromptPreset): PromptPreset {
+  const fresh = new Map(openWorldBlocks().map((b) => [b.builtinKey, b]));
+  return {
+    ...p,
+    blocks: p.blocks.map((b) => {
+      const next = fresh.get(b.builtinKey);
+      return next && PAST_TEXTS[b.builtinKey ?? '']?.includes(hash(b.content.trim())) ? { ...b, name: next.name, content: next.content } : b;
+    }),
+  };
 }

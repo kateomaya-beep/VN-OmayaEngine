@@ -3,7 +3,7 @@ import { buildRequest } from '../src/ai/promptBuilder';
 import { previewTurn } from '../src/ai/gameEngine';
 import { importOwnPreset } from '../src/ai/presetTransfer';
 import { normalizeAltPresets } from '../src/ai/altPresets';
-import { defaultOpenWorldPreset, isOpenWorldV1, isUntouchedV1, openWorldBlockContent, OPEN_WORLD_OUTDATED } from '../src/ai/openWorldPreset';
+import { defaultOpenWorldPreset, isOpenWorldV1, isUntouchedV1, openWorldBlockContent } from '../src/ai/openWorldPreset';
 import { defaultRpPreset } from '../src/ai/rpPreset';
 import { moveInFlow, placeBlocks } from '../src/ai/presetLayout';
 import { usePresetSettings } from '../src/ai/presetSettings';
@@ -226,14 +226,14 @@ it('план из пресета уходит в тегах даже думаю�
   useOpenWorld();
   let req = await buildRequest(g.project, g.state, 'х');
   expect(req.prefill).toBe('<thinking>\n');
-  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*14\. CONFLICT:/);
+  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*15\. CONFLICT:/);
   expect(endOf(req)).not.toMatch(/\{\{/);
   expect(req.system).not.toContain('CHECK:');
   expect(req.system).not.toContain('KNOWLEDGE: each fact');
   useOpenWorld((b) => (b.builtinKey === 'rp_ow_romance' ? { ...b, enabled: false } : b));
   req = await buildRequest(g.project, g.state, 'х');
   expect(endOf(req)).not.toContain('CLOSENESS');
-  expect(endOf(req)).toContain('13. CONFLICT:');
+  expect(endOf(req)).toContain('14. CONFLICT:');
   // Выключенный блок плана важнее общей настройки.
   patch({ guidedThinking: true });
   useOpenWorld((b) => (b.builtinKey === 'rp_thinking_plan' ? { ...b, enabled: false } : b));
@@ -279,11 +279,14 @@ it('«Сюжет не ждёт игрока»: ничто в запросе не
   all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
   expect(all).toContain('Stop at their move');
   expect(all).not.toContain('ENDING:');
-  // Сохранённый пресет прошлой сборки: блока нет, тексты прежние.
-  for (const o of OPEN_WORLD_OUTDATED) expect(o.signature).not.toBe(openWorldBlockContent(o.key));
+  // Сохранённый пресет прошлой сборки: блоков нет, один текст прежний, другой правлен.
   const p = defaultOpenWorldPreset();
-  p.blocks = p.blocks.filter((b) => b.builtinKey !== 'rp_ow_drive').map((b) => ({ ...b, content: OPEN_WORLD_OUTDATED.find((o) => o.key === b.builtinKey)?.signature ?? b.content }));
+  const was = (openWorldBlockContent('rp_no_impersonation') ?? '').replace(/^- Do not append choices.*$/m, '- End at a natural beat with room to respond. Do not append choices, player questions, recaps, or prompts for the next move. In-character questions are fine when natural.');
+  p.blocks = p.blocks
+    .filter((b) => b.builtinKey !== 'rp_ow_drive' && b.builtinKey !== 'rp_ow_psyche')
+    .map((b) => (b.builtinKey === 'rp_no_impersonation' ? { ...b, content: was } : b.builtinKey === 'rp_ow_dialogue' ? { ...b, content: 'моё' } : b));
   const [back] = normalizeAltPresets([{ id: 'a', name: p.name, source: 'omaya', mode: 'rp', preset: p }]);
-  expect(back.preset.blocks.map((b) => b.content)).toEqual(defaultOpenWorldPreset().blocks.map((b) => b.content));
+  const want = defaultOpenWorldPreset().blocks.map((b) => (b.builtinKey === 'rp_ow_dialogue' ? 'моё' : b.content));
+  expect(back.preset.blocks.map((b) => b.content)).toEqual(want);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });
