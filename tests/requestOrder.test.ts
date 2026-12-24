@@ -226,14 +226,14 @@ it('план из пресета уходит в тегах даже думаю�
   useOpenWorld();
   let req = await buildRequest(g.project, g.state, 'х');
   expect(req.prefill).toBe('<thinking>\n');
-  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*16\. CONFLICT:/);
+  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*17\. CONFLICT:/);
   expect(endOf(req)).not.toMatch(/\{\{/);
   expect(req.system).not.toContain('CHECK:');
   expect(req.system).not.toContain('KNOWLEDGE: each fact');
   useOpenWorld((b) => (b.builtinKey === 'rp_ow_romance' ? { ...b, enabled: false } : b));
   req = await buildRequest(g.project, g.state, 'х');
   expect(endOf(req)).not.toContain('CLOSENESS');
-  expect(endOf(req)).toContain('15. CONFLICT:');
+  expect(endOf(req)).toContain('16. CONFLICT:');
   // Выключенный блок плана важнее общей настройки.
   patch({ guidedThinking: true });
   useOpenWorld((b) => (b.builtinKey === 'rp_thinking_plan' ? { ...b, enabled: false } : b));
@@ -296,5 +296,17 @@ it('выдумка управляется галочками: выключены
   useOpenWorld((b) => (['rp_ow_worldgen', 'rp_ow_npc'].includes(b.builtinKey) ? { ...b, enabled: false } : b));
   const all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
   for (const s of ['LORE:', 'NEW FACE', 'of your own invention', 'every new person', 'World building', 'New people.']) expect(all).not.toContain(s);
+  patch({ activeRpPreset: '', altRpPresets: [] });
+});
+
+it('серая мораль: правило, шаг плана и напоминание живут и гаснут вместе с галочкой', async () => {
+  const g = game();
+  const marks = ['Grey morality.', '. EDGE:', 'villains stay dangerous'];
+  useOpenWorld((b) => b);
+  const on = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
+  for (const s of marks) expect(on).toContain(s);
+  useOpenWorld((b) => (b.builtinKey === 'rp_ow_grey' ? { ...b, enabled: false } : b));
+  const off = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
+  for (const s of marks) expect(off).not.toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });

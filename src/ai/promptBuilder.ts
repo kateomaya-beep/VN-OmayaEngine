@@ -789,6 +789,11 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
     text: 'SIMULATE: places and lore of your own invention, the detail that fits and can matter later. AVOID: random details and anything against what is established.',
   },
   {
+    // К середине партии модель снова добреет: злодеи раскаиваются, все со всеми мирятся.
+    keys: ['rp_ow_grey'],
+    text: 'SIMULATE: people with faults and interests of their own; they refuse, lie, hold grudges; villains stay dangerous. AVOID: softening anyone without a cause, sudden remorse, quick forgiveness.',
+  },
+  {
     keys: ['rp_ow_npc'],
     text: 'SIMULATE: every new person with a want, a piece of past and a name no AI would pick first.',
   },
