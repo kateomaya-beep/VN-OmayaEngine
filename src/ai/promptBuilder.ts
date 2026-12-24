@@ -779,22 +779,22 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
     // заканчивает вопросом. С этим тумблером — запрет писать за героя без паузы под него.
     keys: ['rp_ow_drive'],
     text:
-      "Never write the player's words, thoughts, actions or feelings, but do not wait for them either: the others live, talk and act on their own. Calm scenes stay calm: talk is enough. " +
-      'Last line = something this character says or does, not a question or a pause that hands the turn to the player.',
+      "SIMULATE: the others live, talk and act on their own and do not wait for the player's character. Calm scenes stay calm: talk is enough. Last line = something a character says or does. " +
+      "AVOID: writing the player's words, thoughts, actions or feelings; ending on a question or a pause that hands the turn to the player.",
   },
   {
     // Пресет «Открытый мир»: без напоминания у хода модель к середине партии снова
     // начинает вести героя по «сюжету».
     keys: ['rp_ow_worldgen'],
-    text: 'World: you may invent places and lore; pick the detail that fits and can matter later, never a random one, never against what is established.',
+    text: 'SIMULATE: places and lore of your own invention, the detail that fits and can matter later. AVOID: random details and anything against what is established.',
   },
   {
     keys: ['rp_ow_npc'],
-    text: 'Every new person gets a want, a piece of past and a name no AI would pick first.',
+    text: 'SIMULATE: every new person with a want, a piece of past and a name no AI would pick first.',
   },
   {
     keys: ['rp_ow_open_world'],
-    text: "Open world: follow the player's choice, never steer back to a plot. The world answers and keeps moving offscreen.",
+    text: "SIMULATE: the world answers the player's choice and keeps moving offscreen. AVOID: steering back to a plot.",
   },
 ];
 

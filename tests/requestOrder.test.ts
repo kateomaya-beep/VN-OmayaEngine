@@ -274,7 +274,7 @@ it('«Сюжет не ждёт игрока»: ничто в запросе не
   useOpenWorld();
   let all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
   for (const s of ['room to respond', 'Stop at their move', 'can answer.']) expect(all).not.toContain(s);
-  expect(all).toContain('do not wait for them either');
+  expect(all).toContain('do not wait for the player');
   useOpenWorld((b) => (b.builtinKey === 'rp_ow_drive' ? { ...b, enabled: false } : b));
   all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
   expect(all).toContain('Stop at their move');
@@ -295,6 +295,6 @@ it('выдумка управляется галочками: выключены
   const g = game();
   useOpenWorld((b) => (['rp_ow_worldgen', 'rp_ow_npc'].includes(b.builtinKey) ? { ...b, enabled: false } : b));
   const all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
-  for (const s of ['LORE:', 'NEW FACE', 'may invent places', 'Every new person', 'World building']) expect(all).not.toContain(s);
+  for (const s of ['LORE:', 'NEW FACE', 'of your own invention', 'every new person', 'World building', 'New people.']) expect(all).not.toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });
