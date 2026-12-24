@@ -757,7 +757,7 @@ async function buildMemoryPlan(
 // Ключи блоков, чьё включение добавляет короткое напоминание в самый конец запроса
 // (после всей истории). Новелла и РП называют одни и те же блоки по-разному, поэтому
 // у напоминания два ключа — иначе в РП оно бы просто не срабатывало.
-const DEPTH_REMINDERS: { keys: string[]; text: string }[] = [
+const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
   {
     keys: ['info_hygiene', 'rp_info_hygiene'],
     text: 'Knowledge: characters know only what they witnessed or were told. Thoughts are not heard. Unsure → they do not know.',
@@ -772,6 +772,15 @@ const DEPTH_REMINDERS: { keys: string[]; text: string }[] = [
     // начала запроса к сороковому ходу перестаёт держать.
     keys: ['rp_no_impersonation'],
     text: "Do not write the player's words, thoughts, actions or feelings. Stop at their move.",
+    unless: 'rp_ow_drive',
+  },
+  {
+    // «Stop at their move» последней строкой модель понимает как «передай ход игроку» и
+    // заканчивает вопросом. С этим тумблером — запрет писать за героя без паузы под него.
+    keys: ['rp_ow_drive'],
+    text:
+      "Never write the player's words, thoughts, actions or feelings, but do not wait for them either: the others act on their own and the scene moves. " +
+      'Last line = something happening, not a question or a pause that hands the turn to the player.',
   },
   {
     // Пресет «Открытый мир»: без напоминания у хода модель к середине партии снова
@@ -1810,7 +1819,7 @@ export async function buildRequest(
 
   // Напоминания по включённым блокам поведения — перед директивами хода, но уже
   // после всей истории: это последнее, что модель читает про то, КАК себя вести.
-  const depth = DEPTH_REMINDERS.filter((r) => r.keys.some((k) => enabledBuiltins.has(k))).map((r) => r.text);
+  const depth = DEPTH_REMINDERS.filter((r) => r.keys.some((k) => enabledBuiltins.has(k)) && !(r.unless && enabledBuiltins.has(r.unless))).map((r) => r.text);
   if (depth.length) tail.push('Напоминания по включённым блокам', depth.join('\n'), 'reminders');
 
   // Стоп-слова. undefined = список по умолчанию, пустая строка = осознанно

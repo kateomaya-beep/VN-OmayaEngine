@@ -1,6 +1,6 @@
 import { uid } from '../shared/utils';
 import { PLAN_BLOCK_KEY } from './presetLayout';
-import type { DynamicSource, PromptBlock, PromptPreset } from './promptPreset';
+import type { BuiltinSignature, DynamicSource, PromptBlock, PromptPreset } from './promptPreset';
 import { defaultRpPreset } from './rpPreset';
 
 // ПРЕСЕТ «ОТКРЫТЫЙ МИР (РЕАЛ-ЛАЙФ)», вторая версия (Clean v2): авторский текст,
@@ -22,7 +22,7 @@ const BLOCKS: Def[] = [
   { key: "rp_no_impersonation", name: "🚫 Не писать за игрока", content: `Player agency:
 - Never decide or invent {{user}}'s actions, speech, thoughts, feelings, decisions, or reactions. You may describe the environment, other characters' actions, and observable consequences, but leave {{user}}'s response to the player.
 - A short player move is complete; do not expand or rephrase it. Do not advance through a decision that belongs to {{user}}.
-- End at a natural beat with room to respond. Do not append choices, player questions, recaps, or prompts for the next move. In-character questions are fine when natural.
+- Do not append choices, player questions, recaps, or prompts for the next move. Stop before {{user}}'s reaction, not with a pause that waits for it. In-character questions are fine when natural.
 - Only write a specific action for {{user}} if the player explicitly delegates it for this turn.` },
   { key: "rp_moves", name: "⚙ Пометки хода игрока", content: `The player's move carries a tag. Tags are engine markup: never quote, answer or mention them.
 - [VERBATIM] … — {{user}}'s own words and actions. Keep them as given; react with the world.
@@ -52,6 +52,16 @@ CHECK: VOICE: who speaks at all, who would rather stay silent or dodge; one trai
 - Develop events from established facts and plausible motivations. Off-screen progress is reasonable when time passes, not an excuse for arbitrary surprises. Preserve consequences, promises, injuries, responsibilities and relationship history.
 - Use the world and character cards to infer tone and genre. Add relevant new details consistently; avoid unnecessary lore dumps. Let mundane scenes remain mundane, and let stakes emerge from the situation rather than inventing constant conflict.
 CHECK: WORLD: what time, place or absent people would have changed by now; any promise, deadline or consequence due. "Nothing" is a valid answer.` },
+  { key: "rp_ow_drive", name: "▶ Сюжет не ждёт игрока", content: `Story drive. Your job is to entertain the player; it is not the player's job to keep the story going.
+- The world does not wait for {{user}}. People have errands, moods, plans and conversations of their own: they decide, act, talk to each other, leave, call, get it wrong. Every reply brings something that was not there before. Small is enough: news, a result, a slip, a change of plan, someone's stubborn idea already under way.
+- {{user}} is one of the people here, not the one everybody reports to. Others do not ask them for permission, instructions or a verdict on every step, and do not stand around waiting for one.
+- If the player's move is short or passive, carry the scene yourself through the others and through time.
+- End on something happening: an action under way, a line said to someone else, an arrival, a result. The player will find where to step in.
+- Do not end by handing over the turn: «Ну, что будем делать?», «Что скажешь?», «Ты идёшь?», everyone falling silent and looking at {{user}}, or an assistant's offer in a character's mouth («хочешь, я…?», «скажи, если что»).
+- Questions to {{user}} are fine when this character, in this conversation, really wants to know something concrete. They may come mid-scene, and the one asking may not wait for the answer. Never end two replies in a row on one.
+- Drive is not drama: no forced twists or crises. Move the world around {{user}}, never {{user}}: their words, actions and truly personal decisions stay with the player.
+CHECK: DRIVE: who moves things forward without being asked, and what happens because of it.
+CHECK: ENDING: the last line. If it asks {{user}} what next or leaves everyone waiting for them, replace it with something happening. Did the previous reply end on a question? Then this one does not.` },
   { key: "rp_info_hygiene", name: "✦ Знания и непрерывность", content: `Knowledge and continuity:
 - Track who is present, time, place, positions, clothing, physical condition, and what each person knows.
 - An NPC can act on facts they witnessed, were told, can directly infer from observable evidence, or reasonably know. They cannot read private thoughts, other scenes, future events, author notes, or the narrator's knowledge. Distinguish observation, inference and confirmed fact; do not treat a guess as knowledge.
@@ -117,7 +127,7 @@ Update or remove facts in their state fields when they stop being true (healed w
 {{checks}}
 3. LOGIC: because of all that, what would this particular person really do? Write it as cause → reaction → consequence. If the reaction needs a reason the story never gave, change the reaction.
 4. OPTIONS: two different continuations, a few words each. Take the one that follows from the people and facts, not the louder one.
-5. BEAT: the first line (not a retelling of the move), what is different by the end, where it stops so {{user}} can answer.
+5. BEAT: the first line (not a retelling of the move), what is different by the end, and the last line.
 6. CONFLICT: anything above that contradicts the cards, the clock, positions, clothes or earlier promises → the fix, or "clean".` },
 ];
 
@@ -135,6 +145,22 @@ export function defaultOpenWorldPreset(): PromptPreset {
 export function openWorldBlockContent(builtinKey: string): string | null {
   return BLOCKS.find((b) => b.key === builtinKey)?.content ?? null;
 }
+
+// Прежние тексты: оба просили оставить паузу под ответ игрока, и персонажи каждый ход
+// переспрашивали «ну, что будем делать?». Нетронутые блоки в сохранённых пресетах
+// обновляются, правленые остаются.
+export const OPEN_WORLD_OUTDATED: BuiltinSignature[] = [
+  {
+    key: 'rp_no_impersonation',
+    now: "- Do not append choices, player questions, recaps, or prompts for the next move. Stop before {{user}}'s reaction, not with a pause that waits for it. In-character questions are fine when natural.",
+    was: '- End at a natural beat with room to respond. Do not append choices, player questions, recaps, or prompts for the next move. In-character questions are fine when natural.',
+  },
+  {
+    key: PLAN_BLOCK_KEY,
+    now: 'what is different by the end, and the last line.',
+    was: 'what is different by the end, where it stops so {{user}} can answer.',
+  },
+].map(({ key, now, was }) => ({ key, exact: true, signature: (openWorldBlockContent(key) ?? '').replace(now, () => was) }));
 
 // ── Переход с первой версии ──
 // Первая версия узнаётся по блоку «Главное правило», которого больше нет.
