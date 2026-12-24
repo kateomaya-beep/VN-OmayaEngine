@@ -1678,6 +1678,15 @@ export interface RawArchiveChunk {
   toTurn?: number;
 }
 
+/** Какая модель написала ответ (см. ai/standin.ts). */
+export interface TurnWriter {
+  model: string;
+  /** Писал сменщик, а не основная модель. */
+  standin?: boolean;
+  /** Взрослая сцена: основной модели её текст не показываем. */
+  adult?: boolean;
+}
+
 export type LlmRole = 'system' | 'user' | 'assistant';
 export interface LlmMessage {
   role: LlmRole;
@@ -1693,6 +1702,9 @@ export interface LlmMessage {
   // состояние мира: в прозе сводки уже нет.
   swipes?: string[];
   swipe?: number; // индекс активного варианта в swipes
+  // Автор активного варианта и авторы всех вариантов (null — неизвестен).
+  writer?: TurnWriter;
+  swipeBy?: (TurnWriter | null)[];
   // У ответа: реплику игрока, на которую он отвечал, потом переписали. Новый
   // вариант такого ответа — не реролл того же хода, а ответ на другой: старый
   // текст модели показывать нельзя, иначе она тянет сюжет к нему.

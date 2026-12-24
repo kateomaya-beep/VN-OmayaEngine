@@ -1,4 +1,4 @@
-import type { Project, RuntimeState, AiTurn, CanonicalFact, AudioMood, MemoryBookEntry, PhoneState, InventoryItem, RandomEventType } from '../shared/types';
+import type { ApiConnection, TurnWriter, Project, RuntimeState, AiTurn, CanonicalFact, AudioMood, MemoryBookEntry, PhoneState, InventoryItem, RandomEventType } from '../shared/types';
 import { RELATIONSHIP_META, PHONE_BALANCE_STAT, initialPhoneState, RANDOM_EVENT_LABELS, normalizeNarrativeMode } from '../shared/types';
 import { pushToast } from '../shared/toast';
 import { logEvent } from '../shared/logStore';
@@ -9,6 +9,9 @@ import { findItemForAdd, findItemForRemove } from './inventory';
 import { buildRequest, condenseAssistantTurn, type BuiltRequest } from './promptBuilder';
 import { notePlan } from './requestTrace';
 import { runCompletion, modelTakesPrefill, previewRequest } from './providers';
+import { getConnection } from './connection';
+import { isFilterError } from './memoryEngine';
+import { heatOf, looksRefused, MainRefused, pickWriter, standinConnection, useStandin, writerOf } from './standin';
 import { markMainUsage, takeLastUsage } from './tokenCalibration';
 import { getPresetSettings, presetForMode, settingsForMode, type PresetSettings } from './presetSettings';
 import { parseAiResponse, applyStatChanges, applyRelationshipChanges, extractThinking } from './responseParser';
@@ -35,6 +38,10 @@ export interface TurnResult {
   // Подошёл срок свёртки памяти. Сама свёртка НЕ выполняется внутри хода: это
   // отдельный запрос к модели, и ждать его игроку незачем (см. applyTurn).
   compressDue: boolean;
+  /** Кто написал ход. */
+  writer?: TurnWriter;
+  /** Черновик основной модели, если ход доводил сменщик. */
+  draft?: { raw: string; writer: TurnWriter };
 }
 
 const RETRY_HINT =
@@ -744,16 +751,25 @@ export async function runTurn(...args: Parameters<typeof runTurnOnce>): Promise<
     return await runTurnOnce(...args);
   } catch (e) {
     const signal = args[3];
+    if (e instanceof MainRefused && !signal?.aborted) {
+      logEvent('info', 'turn', `Основная модель отказалась писать сцену — ход передан сменщику. ${e.message}`);
+      pushToast('info', `Основная модель отказалась, сцену пишет ${useStandin.getState().conn.model}`);
+      args[7] = 'standin';
+      return await runTurnOnce(...args);
+    }
     if (!(e instanceof ContextOverflowError) || signal?.aborted) throw e;
     logEvent('warn', 'turn', 'Запрос не влез в лимит шлюза — история подрезана под его счёт, повторяю ход.');
     pushToast('info', 'Запрос не влез в лимит шлюза — подрезала историю под его счёт и повторяю ход');
     return await runTurnOnce(...args);
+  } finally {
+    useStandin.setState({ now: null });
   }
 }
 
 // Запрос хода со всеми настройками — один на настоящий ход и на предпросмотр.
-function narratorRequest(project: Project, state: RuntimeState, req: BuiltRequest, ps: PresetSettings) {
+function narratorRequest(project: Project, state: RuntimeState, req: BuiltRequest, ps: PresetSettings, connection?: { conn: ApiConnection; keyRole: string }) {
   return {
+    connection,
     purpose: 'Ход рассказчика',
     trace: req.trace,
     system: req.system,
@@ -761,7 +777,7 @@ function narratorRequest(project: Project, state: RuntimeState, req: BuiltReques
     prefill: req.prefill,
     temperature: ps.temperature,
     // Потолок ответа — с запасом на размышление и сводку (см. turnMaxTokens).
-    maxTokens: turnMaxTokens(getPresetSettings(), req.mode).value,
+    maxTokens: turnMaxTokens(getPresetSettings(), req.mode, connection?.conn).value,
     reportCut: true,
     // Глубина родного размышления — ровно выбранная в настройках. С «Управляемым
     // размышлением» не связана: план — что проверить, ступень — сколько думать.
@@ -777,11 +793,33 @@ function narratorRequest(project: Project, state: RuntimeState, req: BuiltReques
 
 /** Что ушло бы модели, если отправить этот ход сейчас. В сеть ничего не уходит. */
 export async function previewTurn(project: Project, state: RuntimeState, playerMove: string) {
-  const req = await buildRequest(project, state, playerMove, { skipVector: true, preview: true });
+  const connection = pickWriter(project, state, playerMove).who === 'standin' ? standinConnection() : undefined;
+  const req = await buildRequest(project, state, playerMove, { skipVector: true, preview: true, ...(connection ? { standin: { conn: connection.conn } } : {}) });
   const ps = settingsForMode(getPresetSettings(), req.mode);
   const streamed = req.mode === 'rp' && ps.streamingEnabled;
-  const { body, notes } = previewRequest({ ...narratorRequest(project, state, req, ps), ...(streamed ? { onDelta: () => {} } : {}) });
+  const { body, notes } = previewRequest({ ...narratorRequest(project, state, req, ps, connection), ...(streamed ? { onDelta: () => {} } : {}) });
   return { trace: req.trace, body, notes, tokens: req.estimatedTokens ?? 0 };
+}
+
+// Черновик хода от основной модели. Отказ или пустота — не ошибка: сменщик напишет сам.
+async function mainDraft(project: Project, state: RuntimeState, move: string, extraDirective: string | undefined, signal: AbortSignal | undefined, onStart: () => void) {
+  useStandin.setState({ now: getConnection().model ?? null });
+  onStart();
+  try {
+    const req = await buildRequest(project, state, move, { extraDirective, asDraft: true });
+    const ps = settingsForMode(getPresetSettings(), req.mode);
+    const raw = repairChunkBreaks(await runCompletion({ ...narratorRequest(project, state, req, ps), purpose: 'Черновик хода', signal }));
+    logTurnUsage(req);
+    const { prose } = parseRpResponse(raw, { userName: protagonistName(project, state), guard: ps.impersonationGuard });
+    if (prose.trim() && !looksRefused(prose)) return { raw, writer: { model: getConnection().model || '?' } as TurnWriter };
+    logEvent('info', 'turn', 'Черновик основной модели не получился (отказ или пусто) — сцену целиком пишет сменщик.');
+  } catch (e) {
+    if (signal?.aborted || (e as Error)?.name === 'AbortError') throw e;
+    logEvent('info', 'turn', 'Черновика основной модели нет — сцену целиком пишет сменщик: ' + (e as Error).message);
+  } finally {
+    useStandin.setState({ now: useStandin.getState().conn.model ?? null });
+  }
+  return undefined;
 }
 
 async function runTurnOnce(
@@ -797,9 +835,20 @@ async function runTurnOnce(
   onStream?: (s: { prose: string; thinking: string }) => void,
   // Событие ПО ТРЕБОВАНИЮ (команда /event): true — тип выберет движок по весам из
   // настроек, конкретный тип — берём его. Ролл в этом ходу не бросаем вовсе.
-  forceEvent?: RandomEventType | true
+  forceEvent?: RandomEventType | true,
+  /** Кто пишет ход, если это выбрали за движок (кнопка варианта, отказ основной). */
+  force?: 'main' | 'standin'
 ): Promise<TurnResult> {
   const mode = normalizeNarrativeMode(project.mode);
+  const pick = pickWriter(project, state, playerMove, force);
+  const connection = pick.who === 'standin' ? standinConnection() : undefined;
+  const hasStandin = !!standinConnection() && mode === 'rp';
+  if (pick.blocked) {
+    logEvent('warn', 'turn', 'Сменщик сцену не берёт: по карточке или тексту в ней есть кто-то младше 18.');
+    pushToast('info', 'Сменщик эту сцену не берёт: в ней кто-то младше 18. Если это ошибка, укажите в карточке «Возраст: …».');
+  }
+  if (connection) logEvent('info', 'turn', `Ход пишет сменщик ${connection.conn.model}: ${pick.why}`);
+  useStandin.setState({ now: connection?.conn.model ?? null });
   // Случайное событие (Batch 6 §3) и случайное СМС (Batch 8-fix) — независимые роллы.
   // Обе скрытые директивы могут прийти в один ход (событие + отдельное входящее СМС).
   const evt = forceEvent
@@ -823,7 +872,8 @@ async function runTurnOnce(
       ? storyText(rejectedTurn)
       : condenseAssistantTurn(rejectedTurn, project, state) ?? rejectedTurn
     : '';
-  const rerollDirective = rejectedText
+  // Отклонённую взрослую сцену основной модели не показываем.
+  const rerollDirective = rejectedText && (connection || !hasStandin || heatOf(rejectedText, useStandin.getState().words) < 3)
     ? [
         '[REROLL] The player rejected this version of the turn:',
         rejectedText.slice(0, 1200),
@@ -833,8 +883,16 @@ async function runTurnOnce(
     : undefined;
   const extraDirective =
     [evt.directive, sms.directive, rerollDirective].filter(Boolean).join('\n\n') || undefined;
+  // Черновик основной: по кнопке «вариант от сменщика» и после отказа он не нужен.
+  const draft =
+    connection && !force && useStandin.getState().way === 'draft'
+      ? await mainDraft(project, state, playerMove, extraDirective, signal, () => onStream?.({ prose: '', thinking: `Черновик пишет ${getConnection().model}…` }))
+      : undefined;
   const builtAt = Date.now();
-  const req = await buildRequest(project, state, playerMove, { extraDirective });
+  const req = await buildRequest(project, state, playerMove, {
+    extraDirective,
+    ...(connection ? { standin: { conn: connection.conn, draft: draft && storyText(draft.raw) } } : {}),
+  });
   // Сборка запроса обычно занимает доли секунды. Дольше — значит, ход ждал что-то
   // ДО модели (поиск по прошлому и т. п.), и «долго думает» — не про модель.
   const buildSec = (Date.now() - builtAt) / 1000;
@@ -844,7 +902,7 @@ async function runTurnOnce(
 
   // С альтернативным пресетом РП — его температура, top_p и штрафы.
   const ps = settingsForMode(getPresetSettings(), req.mode);
-  const base = narratorRequest(project, state, req, ps);
+  const base = narratorRequest(project, state, req, ps, connection);
   const { maxTokens, reasoningEffort, names } = base;
   const userName = names.userName;
 
@@ -880,7 +938,7 @@ async function runTurnOnce(
       // запрос, оканчивающийся ходом модели, и там префилл не отправляется и
       // обратно не приклеивается. Засеяв им накопитель, мы показали бы игроку
       // призрачный <thinking>, которого в готовом ответе нет.
-      let acc = modelTakesPrefill() ? req.prefill ?? '' : '';
+      let acc = modelTakesPrefill(undefined, connection?.conn) ? req.prefill ?? '' : '';
       // Размышление приезжает из ДВУХ независимых источников, и показывать надо оба:
       //  — скрытое размышление самой модели (отдельное поле дельты, см. onReasoning);
       //  — наш блок <thinking> из управляемого размышления (идёт внутри content).
@@ -920,17 +978,34 @@ async function runTurnOnce(
       if (fixed !== t) logEvent('warn', 'llm', 'Ответ пришёл с переносами строк посреди слов (так отдал шлюз) — склеено.');
       return fixed;
     };
-    let rawRp = unseam(await ask());
+    // Основная отказалась, а сменщик есть и сцену взять может — отдаём ход ему.
+    const handOver = hasStandin && !connection && force !== 'main' && useStandin.getState().onRefusal && useStandin.getState().choice !== 'main';
+    const refused = (why: string) => {
+      if (handOver && pickWriter(project, state, playerMove, 'standin').who === 'standin') throw new MainRefused(why);
+    };
+    const askMain = async (extra?: string) => {
+      try {
+        return unseam(await ask(extra));
+      } catch (e) {
+        if (isFilterError(e)) refused((e as Error).message);
+        throw e;
+      }
+    };
+    let rawRp = await askMain();
     logTurnUsage(req);
     let rp = parseRpResponse(rawRp, { userName, guard: ps.impersonationGuard, prefill: hidePf });
+    if (!rp.worldState && looksRefused(rp.prose)) refused(rp.prose.slice(0, 200));
     // Пустой текст — единственная настоящая ошибка этого режима: обычно весь бюджет
     // ушёл в reasoning или сработал фильтр. Один повтор, дальше честная ошибка.
     if (!rp.prose.trim()) {
       logEvent('warn', 'llm', 'Ответ пустой — повторяю запрос с явным напоминанием формата');
-      rawRp = unseam(await ask(RP_RETRY_HINT));
+      rawRp = await askMain(RP_RETRY_HINT);
       rp = parseRpResponse(rawRp, { userName, guard: ps.impersonationGuard, prefill: hidePf });
     }
-    if (!rp.prose.trim()) throw new Error('Модель вернула пустой ответ');
+    if (!rp.prose.trim()) {
+      refused('Два пустых ответа подряд.');
+      throw new Error('Модель вернула пустой ответ');
+    }
 
     // СВОДКА НЕ ПРИШЛА. Модели регулярно дописывают прозу и на этом
     // останавливаются: служебный блок в конце — единственная часть ответа, которую
@@ -947,6 +1022,7 @@ async function runTurnOnce(
       try {
         const patch = await runCompletion({
           purpose: 'Добор сводки (модель её не прислала)',
+          connection,
           system:
             'You extract a status block from a roleplay turn. Reply with the block only: no prose, no explanation, no code fences.',
           messages: [
@@ -1011,7 +1087,11 @@ async function runTurnOnce(
       stateBlock,
       forceCompress: (req.droppedUnfolded ?? 0) > 0 && !req.systemOverBudget,
     });
-    return { turn, raw: rawRp, state: applied.state, compressDue: applied.compressDue };
+    if (!hasStandin) return { turn, raw: rawRp, state: applied.state, compressDue: applied.compressDue };
+    const writer = writerOf(pick, rp.prose);
+    const h = [...applied.state.history];
+    h[h.length - 1] = { ...h[h.length - 1], writer };
+    return { turn, raw: rawRp, state: { ...applied.state, history: h }, compressDue: applied.compressDue, writer, draft };
   }
 
   let raw = await runCompletion({ ...base, signal });

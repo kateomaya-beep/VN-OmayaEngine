@@ -12,6 +12,7 @@ import { useConnPanel, type ConnSection } from './connPanelStore';
 import { PresetPicker } from './PresetPicker';
 import { GenerationSettings } from './PresetPanel';
 import { FoldRouteBox } from './FoldNow';
+import { StandinSection } from './StandinSection';
 import { migrateSideConnections, useSideConnections } from '../../ai/sideConnections';
 import type { AssetSelectorSource } from '../../shared/types';
 
@@ -19,6 +20,7 @@ import type { AssetSelectorSource } from '../../shared/types';
 // всей игровой генерации, не на проект. Живёт в верхней панели везде.
 const SECTIONS: { id: ConnSection; label: string }[] = [
   { id: 'main', label: '⚡ Основное' },
+  { id: 'standin', label: '🔞 Сменщик' },
   { id: 'assistant', label: '🪄 Ассистент' },
   { id: 'summary', label: '🧠 Саммари' },
   { id: 'images', label: '🖼 Картинки' },
@@ -64,6 +66,7 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
           </button>
         ))}
       </div>
+      {section === 'standin' && <StandinSection />}
       {section === 'assistant' && <AssistantSection />}
       {section === 'summary' && <SummarySection />}
       {section === 'images' && <ImageConnectionField project={playerProject} />}

@@ -3,7 +3,7 @@ import { create } from 'zustand';
 // Розетка («Подключение к ИИ») открывается отовсюду и сразу на нужном разделе:
 // подключения живут только в ней, а из Game Master, студии и пресета на неё ведёт
 // кнопка «настроить в розетке».
-export type ConnSection = 'main' | 'assistant' | 'summary' | 'images' | 'embeddings' | 'assets';
+export type ConnSection = 'main' | 'standin' | 'assistant' | 'summary' | 'images' | 'embeddings' | 'assets';
 
 interface ConnPanelStore {
   open: boolean;

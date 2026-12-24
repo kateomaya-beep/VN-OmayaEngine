@@ -1,3 +1,6 @@
+import { useConnection } from '../../../ai/connection';
+import { useStandin, type WriterChoice } from '../../../ai/standin';
+import type { TurnWriter } from '../../../shared/types';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePlayerStore } from '../playerStore';
 import { Console } from './Console';
@@ -50,6 +53,8 @@ interface Rendered {
 
 export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNotes: () => void }) {
   const s = usePlayerStore();
+  const standin = useStandin();
+  const mainModel = useConnection((x) => x.connection.model);
   // С альтернативным пресетом РП к своим регуляркам добавляются его (виджеты).
   const baseCfg = usePresetSettings((x) => x.settings);
   const cfg = useMemo(() => settingsForMode(baseCfg, 'rp'), [baseCfg]);
@@ -160,6 +165,7 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
   };
 
   const last = history[lastIndex];
+  const standinReady = standin.enabled && !!standin.conn.baseUrl && !!standin.conn.model;
   const swipeCount = last?.role === 'assistant' ? last.swipes?.length ?? 0 : 0;
   const swipeAt = last?.swipe ?? 0;
 
@@ -242,6 +248,8 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
                   else void s.setSwipe(swipeAt + dir);
                 }}
                 onNewSwipe={canSwipe ? () => void s.addSwipe() : undefined}
+                rivals={canSwipe && standinReady ? { main: mainModel || 'основная', standin: standin.conn.model!, ask: (who) => void s.addSwipe(who) } : undefined}
+                writer={m.writer?.standin || m.swipeBy ? m.writer : undefined}
                 busy={s.thinking}
               />
             );
@@ -289,7 +297,7 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
             <div className="flex items-center gap-2 text-sm text-gray-400 pl-1">
               <span className="inline-block w-3 h-3 border-2 border-[var(--pl-accent)] border-t-transparent rounded-full animate-spin" />
               <span>
-                {s.streamingText ? 'печатает…' : s.thinkingText ? 'размышляет…' : 'думает…'} {elapsedSec} с
+                {s.streamingText ? 'печатает…' : s.thinkingText ? 'размышляет…' : 'думает…'} {elapsedSec} с{standin.now ? ` · ${standin.now}` : ''}
               </span>
               <button
                 className="ml-1 rounded-full bg-white/10 hover:bg-white/20 px-2.5 py-1 text-xs"
@@ -302,6 +310,18 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
         </div>
       </div>
 
+      {standinReady && (
+        <div className="relative px-3 sm:px-4 py-1.5 bg-[var(--pl-bubble-bg)] border-t border-[rgba(180,150,255,0.14)]">
+          <label className="max-w-4xl mx-auto flex items-center gap-2 text-xs text-gray-400 nf-writer-choice">
+            Пишет
+            <select className="input !w-auto !py-0.5 !px-2 text-xs min-w-0" value={standin.choice} onChange={(e) => useStandin.setState({ choice: e.target.value as WriterChoice })}>
+              <option value="auto">Авто: по сцене</option>
+              <option value="main">Только {mainModel || 'основная'}</option>
+              <option value="standin">Только {standin.conn.model}</option>
+            </select>
+          </label>
+        </div>
+      )}
       <Console
         disabled={s.thinking}
         value={s.draft}
@@ -382,6 +402,8 @@ function Message({
   swipes,
   onSwipe,
   onNewSwipe,
+  rivals,
+  writer,
   illustrate,
 }: {
   mine: boolean;
@@ -406,6 +428,10 @@ function Message({
   swipes?: { count: number; at: number };
   onSwipe?: (dir: -1 | 1) => void;
   onNewSwipe?: () => void;
+  /** Вариант того же хода от конкретной модели (включён сменщик). */
+  rivals?: { main: string; standin: string; ask: (who: 'main' | 'standin') => void };
+  /** Кто написал — подпись рядом с именем. */
+  writer?: TurnWriter;
   /** Ячейка иллюстрации «по просьбе» и текст, по которому её рисовать. */
   illustrate?: { key: string; recent: string };
 }) {
@@ -417,6 +443,10 @@ function Message({
   if (onStartEdit) menuItems.push({ icon: '✎', label: 'Редактировать', onClick: onStartEdit });
   if (onCopy) menuItems.push({ icon: '⧉', label: 'Копировать', onClick: onCopy });
   if (onNewSwipe) menuItems.push({ icon: '↻', label: 'Другой вариант', onClick: onNewSwipe });
+  if (rivals) {
+    menuItems.push({ icon: '✍', label: `Вариант от ${rivals.main}`, onClick: () => rivals.ask('main') });
+    menuItems.push({ icon: '🔞', label: `Вариант от ${rivals.standin}`, onClick: () => rivals.ask('standin') });
+  }
   if (onBranch && !busy) menuItems.push({ icon: '⑂', label: 'Играть отсюда', onClick: onBranch });
   if (illustrate && !streaming && !pending && manual?.status !== 'drawing')
     menuItems.push({
@@ -449,6 +479,7 @@ function Message({
         >
           {who}
         </span>
+        {writer && <span className="text-[10px] text-gray-400 truncate max-w-[40%] nf-writer" title="Какая модель написала этот вариант">✍ {writer.model}</span>}
         {number !== undefined && <span className="text-[10px] text-gray-500 tabular-nums">#{number}</span>}
       </div>
 

@@ -1,5 +1,6 @@
 import type { Project, RuntimeState, LlmMessage, MemoryBookEntry, MemoryState } from '../shared/types';
 import { summaryConnectionFor } from './sideConnections';
+import { heatOf, standinConnection } from './standin';
 import { runCompletionWith } from './providers';
 import { getPresetSettings } from './presetSettings';
 import { SUMMARIZER_PROMPT, ARCS_ADDENDUM } from './directorPrompt';
@@ -157,11 +158,16 @@ export function isFilterError(e: unknown): boolean {
 
 export async function summarize(project: Project, prompt: string, transcript: string): Promise<string> {
   const framing = summarizerFraming(project);
+  // Своего подключения у саммари нет, а в куске взрослая сцена: основная модель на ней
+  // споткнулась бы, поэтому пересказ пишет сменщик.
+  const own = summaryConnectionFor(project);
+  const relief = !own && heatOf(transcript) >= 6 ? standinConnection() : undefined;
   return (
-    await runCompletionWith(summaryConnectionFor(project), 'summary', {
+    await runCompletionWith(own ?? relief?.conn, own ? 'summary' : relief?.keyRole ?? 'summary', {
+      purpose: 'Свёртка памяти',
       system: framing ? `${framing}\n\n${prompt}` : prompt,
       messages: [{ role: 'user', content: transcript }],
-      model: project.aiConfig.summarizerModel || undefined,
+      model: (relief ? undefined : project.aiConfig.summarizerModel) || undefined,
       temperature: 0.3,
       maxTokens: summaryTokens(project),
       // Свёртка — бухгалтерия, а не сочинительство: пересказать уже случившееся

@@ -1,4 +1,4 @@
-import type { NarrativeMode, Project, RuntimeState, LlmMessage, MemoryBookEntry } from '../shared/types';
+import type { NarrativeMode, Project, RuntimeState, LlmMessage, MemoryBookEntry, ApiConnection } from '../shared/types';
 import { AUDIO_MOODS, DEFAULT_TURN_LENGTH, DEFAULT_BAN_WORDS, PHONE_BALANCE_STAT, normalizeNarrativeMode } from '../shared/types';
 import { FORMAT_REMINDER } from './directorPrompt';
 import { type DynamicSource } from './promptPreset';
@@ -7,6 +7,7 @@ import { repairChunkBreaks, storyText, stripThinkingBlocks } from './rpResponse'
 import { illustrationDirective, narratorMarksDue } from './illustrations';
 import { applyRegexRules } from './regexRules';
 import { getPresetSettings, presetForMode, settingsForMode } from './presetSettings';
+import { DRAFT_DIRECTIVE, heatOf, hideAdultTurns, standinDirective, useStandin } from './standin';
 import { planGoesNative, modelIsVerboseThinker, prefillRoute } from './providers';
 import type { EngineDirective, EngineNote, RequestTrace, TraceSegment, TraceZone } from './requestTrace';
 import { composeThinkingPlan, fillPlan, planSteps, withoutChecks } from './thinkingPlan';
@@ -654,7 +655,8 @@ async function buildMemoryPlan(
   project: Project,
   state: RuntimeState,
   playerMove: string,
-  skipVector?: boolean
+  skipVector?: boolean,
+  forStandin = false
 ): Promise<MemoryPlan> {
   const m = state.memory;
   const sel = selectMemory(project, state, playerMove);
@@ -712,7 +714,7 @@ async function buildMemoryPlan(
     const query = `${playerMove}\n${lastStory ? storyText(String(lastStory.content)).slice(-800) : ''}`;
     // Страховка: поиск по прошлому — дополнение, и держать из-за него ход нельзя.
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const hits = await Promise.race([
+    let hits = await Promise.race([
       pastRecall(project, state, query, 3).catch(() => []),
       new Promise<[]>((resolve) => {
         timer = setTimeout(() => {
@@ -722,6 +724,9 @@ async function buildMemoryPlan(
       }),
     ]);
     clearTimeout(timer);
+    // Дословные отрывки взрослых сцен основной модели не показываем (см. standin.ts).
+    const s = useStandin.getState();
+    if (!forStandin && s.enabled && s.hide) hits = hits.filter((h) => heatOf(h.text, s.words) < 6);
     if (hits.length) {
       mb.push(
         `EARLIER PASSAGES (verbatim, matched to the current scene; already happened):\n${hits
@@ -1162,8 +1167,19 @@ export async function buildRequest(
   project: Project,
   state: RuntimeState,
   playerMove: string,
-  opts?: { skipVector?: boolean; extraDirective?: string; preview?: boolean }
+  opts?: {
+    skipVector?: boolean;
+    extraDirective?: string;
+    preview?: boolean;
+    /** Ход пишет сменщик: его подключение и черновик основной модели. */
+    standin?: { conn: ApiConnection; draft?: string };
+    /** Ответ основной модели — черновик для сменщика. */
+    asDraft?: boolean;
+  }
 ): Promise<BuiltRequest> {
+  // Для кого собираем: у основной модели и сменщика разные привычки (план, префилл).
+  const conn = opts?.standin?.conn ?? getConnection();
+  if (!opts?.standin) state = { ...state, history: hideAdultTurns(state.history) };
   const cfg = project.aiConfig;
   // Режим повествования решает, ЧЕМ собирать запрос: у новеллы и текстового РП
   // разные пресеты (см. presetForMode) и разный контракт ответа.
@@ -1210,7 +1226,7 @@ export async function buildRequest(
     : '';
 
   let planPromise: Promise<MemoryPlan> | null = null;
-  const memoryPlan = () => (planPromise ||= buildMemoryPlan(project, state, playerMove, opts?.skipVector));
+  const memoryPlan = () => (planPromise ||= buildMemoryPlan(project, state, playerMove, opts?.skipVector, !!opts?.standin));
 
   // Content generators for the preset's dynamic blocks.
   const dynamicContent: Record<DynamicSource, () => Promise<string> | string> = {
@@ -1565,7 +1581,7 @@ export async function buildRequest(
   // запрос не уложится. Что срезано — уже в саммари (журнал эпизодов + снапшот).
   // Бюджет — в единицах нашего счёта, но так, чтобы и по счёту ШЛЮЗА запрос не
   // вышел за бюджет из пресета и за лимит самого шлюза (см. gatewayLimit).
-  const budget = effectiveContextBudget(ps.contextBudget || 8000, undefined, turnMaxTokens(getPresetSettings(), mode).value);
+  const budget = effectiveContextBudget((opts?.standin && useStandin.getState().contextBudget) || ps.contextBudget || 8000, undefined, turnMaxTokens(getPresetSettings(), mode, conn).value);
   // ХВОСТ ПОСЛЕ ИСТОРИИ — сколько он займёт. Раньше здесь стояли круглые 400
   // токенов «на всё», а в хвост едут заметки автора, записка OOC, стоп-слова, план
   // размышления, вставки на глубине (у Dr. D там вся цепочка рассуждений) — легко
@@ -1720,7 +1736,7 @@ export async function buildRequest(
   const withMove: LlmMessage[] = [...messages, moveMsg];
   // Шлюзы Gemini и Claude собирают все system-сообщения в системную инструкцию.
   const lifted = presetMessages.slice(historyAt ?? presetMessages.length).filter((m) => m.role === 'system');
-  if (!cacheMode && lifted.length && /gemini|claude/i.test(getConnection().model || '') && (ps.promptProcessing === 'none' || ps.promptProcessing === 'merge')) {
+  if (!cacheMode && lifted.length && /gemini|claude/i.test(conn.model || '') && (ps.promptProcessing === 'none' || ps.promptProcessing === 'merge')) {
     engineNotes.push({
       what: `Блоки ниже истории могут уехать наверх: ${lifted.map((m) => origin.get(m)?.label).join(', ')}`,
       why: 'Шлюзы Gemini и Claude обычно собирают сообщения с ролью system в начало запроса.',
@@ -1872,6 +1888,9 @@ export async function buildRequest(
   // сохраняется в истории (buildRequest собирает сообщения заново каждый ход).
   if (opts?.extraDirective?.trim()) tail.push('Событие или реролл', opts.extraDirective.trim());
 
+  if (opts?.standin) tail.push('Задача сменщика', expandMacros(standinDirective(opts.standin.draft), ctx));
+  else if (opts?.asDraft) tail.push('Черновик для сменщика', DRAFT_DIRECTIVE);
+
   // Иллюстрации в РП: модель слышит о них, только когда вышел срок «не чаще раза
   // в N ходов» — иначе ставила бы метки каждый ход, а рисовать их всё равно нельзя.
   const illustrate = mode === 'rp' && narratorMarksDue(project, state.history);
@@ -1921,13 +1940,13 @@ export async function buildRequest(
   // Родное размышление теперь видно в ленте по мере набора, так что смысл
   // управляемого плана (видеть, что модель планирует) там и так закрыт.
   const planBlock = planBlockOf(preset.blocks);
-  const alwaysThinks = planGoesNative(!!planBlock);
+  const alwaysThinks = planGoesNative(!!planBlock, conn);
   // СВОЙ ПРЕФИЛЛ ВАЖНЕЕ НАШЕГО. План в тегах открывается префиллом «<thinking>», и
   // раньше он молча затирал префилл автора. Теперь свой уходит как написан, а
   // чек-лист модель проходит про себя. Хотите и то и другое — закончите свой
   // префилл строкой <thinking>: тогда план пойдёт сразу за ним.
   const own = prefill;
-  const route = prefillRoute();
+  const route = prefillRoute(conn);
   const ownBlocksTags = !!own && route !== 'off' && !/<think(ing)?>/i.test(own);
   const nativeThinker = alwaysThinks || ownBlocksTags;
   if (ps.guidedThinking && ownBlocksTags && !alwaysThinks) {
@@ -1955,7 +1974,7 @@ export async function buildRequest(
     // шаг принадлежит своему тумблеру. Многословным семействам (Kimi, GLM) — его
     // короткая версия: полную они расписывают на тысячи символов. Свой план автора
     // важнее любого дефолта и уходит как написан.
-    const verbose = modelIsVerboseThinker();
+    const verbose = modelIsVerboseThinker(undefined, conn);
     let plan =
       expandMacros(fillPlan(ps.thinkingPlan?.trim() || '', preset.blocks), ctx) ||
       composeThinkingPlan({ mode: mode === 'rp' ? 'rp' : 'vn', profile: ps.modelProfile, blocks: preset.blocks, banWords: !!banWords, compact: verbose, choices: choiceMode?.count });

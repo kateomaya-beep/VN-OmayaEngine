@@ -473,7 +473,7 @@ function providerHttpError(status: number, bodyText: string): Error {
   if (isContentFilterRefusal(bodyText)) {
     return new Error(
       `Модель отказалась обрабатывать содержимое (фильтр безопасности провайдера, HTTP ${status}). ` +
-        `Запрос корректный — дело в контенте истории. Что помогает: выбрать для этой задачи другую модель ` +
+        `Запрос корректный — дело в контенте истории. Что помогает: включить сменщика для таких сцен (🔌 → 🔞 Сменщик), выбрать другую модель ` +
         `(Game Master → Саммари → своё подключение для свёртки) или включить jailbreak-блок в пресете.` +
         (detail ? `\nОтвет провайдера: ${detail}` : '')
     );
@@ -882,8 +882,7 @@ function alwaysThinks(target: string): boolean {
 // его не шлёт и обратно не приклеивает. Засеять им накопитель значит показывать
 // игроку текст с призрачным <thinking>, которого в готовом ответе нет: лента и
 // история разъехались бы.
-export function modelTakesPrefill(model?: string): boolean {
-  const conn = getConnection();
+export function modelTakesPrefill(model?: string, conn = getConnection()): boolean {
   const base = (conn.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, '');
   const name = model || conn.model || '';
   return !name || prefillRouteOf(targetKey(base, name)) === 'real';
@@ -896,8 +895,7 @@ function prefillRouteOf(target: string): PrefillRoute {
   if (rule === 'text' || rule === 'never') return rule === 'text' ? 'text' : 'off';
   return isBlocked(target, 'prefill', noPrefillTargets.has(target)) ? 'text' : 'real';
 }
-export function prefillRoute(): PrefillRoute {
-  const conn = getConnection();
+export function prefillRoute(conn = getConnection()): PrefillRoute {
   return prefillRouteOf(connTarget(conn));
 }
 
@@ -1019,7 +1017,7 @@ export function describeChanges(req: CompletionRequest, body: Record<string, any
 
 /** Черновик тела запроса — для предпросмотра. В сеть ничего не уходит. */
 export function previewRequest(req: CompletionRequest): { body: Record<string, any>; notes: EngineNote[] } {
-  const conn = getConnection();
+  const conn = req.connection?.conn ?? getConnection();
   const target = connTarget(conn);
   const shaped = postProcessPrompt(req.system, req.messages, getPresetSettings().promptProcessing, req.names || {});
   const r = { ...req, ...shaped };
@@ -1043,16 +1041,15 @@ async function traced(req: CompletionRequest, target: string, body: Record<strin
 // Семейство «многословно думающих» (GLM-5.x, Kimi, R1…), даже если родную
 // думалку провайдер выключил: свой план они тоже расписывают пространно, поэтому
 // им — короткий чек-лист.
-export function modelIsVerboseThinker(model?: string): boolean {
-  const conn = getConnection();
+export function modelIsVerboseThinker(model?: string, conn = getConnection()): boolean {
   const base = (conn.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, '');
   const name = model || conn.model || '';
   return name ? alwaysThinks(targetKey(base, name)) && !GEMINI3_RE.test(name) : false;
 }
 
 /** Думает ли модель сама, что бы ни было выбрано для плана, — для запаса токенов. */
-export function modelThinksNatively(): boolean {
-  const t = connTarget(getConnection());
+export function modelThinksNatively(conn = getConnection()): boolean {
+  const t = connTarget(conn);
   return alwaysThinks(t) && !thinkOffOk.has(t);
 }
 
@@ -1061,13 +1058,12 @@ export function modelThinksNatively(): boolean {
  * всегда: только выписанный план виден и точно выполнен. Исключения — правило в
  * «Контроле модели» и GLM/Kimi: они расписывали бы его вдобавок к своему минутами.
  */
-export function planGoesNative(fromBlock: boolean): boolean {
-  if (fromBlock && !ruleFor(connTarget(getConnection()), 'plan') && !modelIsVerboseThinker()) return false;
-  return modelAlwaysThinks();
+export function planGoesNative(fromBlock: boolean, conn = getConnection()): boolean {
+  if (fromBlock && !ruleFor(connTarget(conn), 'plan') && !modelIsVerboseThinker(undefined, conn)) return false;
+  return modelAlwaysThinks(undefined, conn);
 }
 
-export function modelAlwaysThinks(model?: string): boolean {
-  const conn = getConnection();
+export function modelAlwaysThinks(model?: string, conn = getConnection()): boolean {
   const base = (conn.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, '');
   const name = model || conn.model || '';
   if (!name) return false;

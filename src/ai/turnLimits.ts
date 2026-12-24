@@ -1,4 +1,4 @@
-import type { NarrativeMode } from '../shared/types';
+import type { ApiConnection, NarrativeMode } from '../shared/types';
 import { DEFAULT_TURN_LENGTH } from '../shared/types';
 import { activeAltPreset, settingsForMode, type PresetSettings } from './presetSettings';
 import { modelThinksNatively } from './providers';
@@ -12,7 +12,8 @@ import { modelThinksNatively } from './providers';
 // у альтернативного пресета (Dr. D) — его собственный.
 export function turnMaxTokens(
   base: PresetSettings,
-  mode: NarrativeMode
+  mode: NarrativeMode,
+  conn?: ApiConnection
 ): { value: number; auto: number; source: 'alt' | 'manual' | 'auto'; altName?: string } {
   const ps = settingsForMode(base, mode);
   const tl = ps.turnLength || DEFAULT_TURN_LENGTH;
@@ -20,7 +21,7 @@ export function turnMaxTokens(
   // служебная сводка/JSON-обвязка хода.
   const perWord = ps.narrativeLanguage === 'en' ? 1.8 : 3;
   const sentEffort = ps.reasoningEffort;
-  const nativeThinks = sentEffort !== 'none' || modelThinksNatively();
+  const nativeThinks = sentEffort !== 'none' || modelThinksNatively(conn);
   const auto = Math.min(
     16000,
     Math.max(2000, Math.round(tl.max * perWord) + 900 + (ps.guidedThinking ? 1500 : 0) + (nativeThinks ? 3000 : 0))

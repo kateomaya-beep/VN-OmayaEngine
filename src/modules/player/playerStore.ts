@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Project, RuntimeState, Beat, Choice, SaveSlot, GameMasterState, MemoryState, AuthorNote, PhoneState, PhoneContact, PhoneChat, AssetMeta, InventoryItem, CharacterRole, RelationshipStats, RandomEventType } from '../../shared/types';
+import type { Project, RuntimeState, Beat, Choice, SaveSlot, GameMasterState, MemoryState, AuthorNote, PhoneState, PhoneContact, PhoneChat, AssetMeta, InventoryItem, CharacterRole, RelationshipStats, RandomEventType, TurnWriter } from '../../shared/types';
 import { initialPhoneState, PHONE_BALANCE_STAT, defaultImageGenConfig, emptyRelationship, normalizeNarrativeMode } from '../../shared/types';
 import type { GeneratedSheet } from '../../ai/gmScan';
 import { initialRuntimeState, normalizeRuntimeState } from '../../shared/factory';
@@ -219,7 +219,8 @@ interface PlayerStore {
   branchFromMessage: (index: number) => Promise<void>;
   // Свайпы: сгенерировать ЕЩЁ один вариант последнего ответа, не выбрасывая
   // предыдущие, и переключаться между уже сгенерированными.
-  addSwipe: () => Promise<void>;
+  /** who — от какой модели нужен вариант; пусто — решает движок. */
+  addSwipe: (who?: 'main' | 'standin') => Promise<void>;
   setSwipe: (index: number) => Promise<void>;
   // ИЛЛЮСТРАЦИИ В РП (см. ai/illustrations.ts). prompt — свой текст для художника
   // (правка в карточке); без него промпт собирает воркер CG-студии.
@@ -894,7 +895,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
 
   // ЕЩЁ ОДИН ВАРИАНТ последнего ответа. От реролла отличается ровно тем, что
   // предыдущий вариант не выбрасывается: оба остаются, между ними можно ходить.
-  async addSwipe() {
+  async addSwipe(who) {
     const { project } = get();
     const state = get().state;
     if (!project || !state) return;
@@ -929,12 +930,13 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         snapE ? JSON.parse(JSON.stringify(snapE)) : { ...state, history: hist.slice(0, -2) },
         state
       );
-      await runAndApply(set, get, project, baseE, lastMove);
+      await runAndApply(set, get, project, baseE, lastMove, undefined, undefined, undefined, who);
       return;
     }
     // Копим варианты. У ответа, сгенерированного до появления свайпов, списка нет —
     // тогда первым вариантом считаем его самого.
     const keep = last.swipes?.length ? [...last.swipes] : [last.content];
+    const by = last.swipeBy ?? keep.map((_, i) => (i === (last.swipe ?? 0) ? last.writer ?? null : null));
     const snap =
       preTurnState && preTurnState.move === lastMove ? preTurnState.state : await preTurnFromLedger(project, state);
     if (!snap) {
@@ -949,7 +951,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       snap ? JSON.parse(JSON.stringify(snap)) : { ...state, history: hist.slice(0, -2) },
       state
     );
-    await runAndApply(set, get, project, rolledBack, lastMove, last.content, keep);
+    await runAndApply(set, get, project, rolledBack, lastMove, last.content, { texts: keep, by }, undefined, who);
   },
 
   // Переключение на уже сгенерированный вариант. Не просто подмена текста: вариант
@@ -986,7 +988,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
           'часы и досье остаются от текущего варианта.'
       );
       const h = [...hist];
-      h[li] = { ...last, content: last.swipes[index], swipe: index };
+      h[li] = { ...last, content: last.swipes[index], swipe: index, writer: last.swipeBy?.[index] ?? undefined };
       set({ state: { ...state, history: h } });
       void get().autosave();
       return;
@@ -998,7 +1000,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     const applied = await applyTurn(project, base, move, turn, last.swipes[index], {});
     const next = carryEngineMemory(applied.state, base, get().state);
     const h = [...next.history];
-    h[h.length - 1] = { ...h[h.length - 1], swipes: last.swipes, swipe: index };
+    h[h.length - 1] = { ...h[h.length - 1], swipes: last.swipes, swipe: index, swipeBy: last.swipeBy, writer: last.swipeBy?.[index] ?? undefined };
     const [first, ...rest] = turn.beats;
     set({
       state: { ...next, history: h },
@@ -2093,9 +2095,10 @@ async function runAndApply(
   playerMove: string,
   rejectedTurn?: string,
   // Варианты ответа, накопленные до этого хода (свайпы). Пусто — обычный ход.
-  keepSwipes?: string[],
+  keepSwipes?: { texts: string[]; by: (TurnWriter | null)[] },
   // Событие по требованию (/event): true — тип выберет движок, иначе конкретный тип.
-  forceEvent?: RandomEventType | true
+  forceEvent?: RandomEventType | true,
+  force?: 'main' | 'standin'
 ): Promise<boolean> {
   // Новый ход вытесняет предыдущий: если что-то ещё в полёте (напр. регенерация
   // поверх текущей генерации) — сразу абортим его, не дожидаясь завершения. Помечаем
@@ -2160,14 +2163,15 @@ async function runAndApply(
   try {
     // Обычная (нестриминговая) генерация — один ход целиком, затем показ.
     const askedAt = Date.now();
-    const { turn, raw, state, compressDue } = await runTurn(
+    const { turn, raw, state, compressDue, writer, draft } = await runTurn(
       project,
       baseState,
       playerMove,
       controller.signal,
       rejectedTurn,
       onStream,
-      forceEvent
+      forceEvent,
+      force
     );
     const waited = Math.round((Date.now() - askedAt) / 1000);
 
@@ -2195,12 +2199,14 @@ async function runAndApply(
     // Список живёт на самом сообщении, поэтому переживает и свёртку памяти, и
     // загрузку сейва — в отличие от параллельного хранилища по индексам.
     let applied = state;
-    if (keepSwipes?.length) {
+    // Черновик основной модели — тоже вариант: стрелками видно, что написала каждая.
+    if (keepSwipes?.texts.length || draft) {
       const h = [...state.history];
       const li = h.length - 1;
       if (h[li]?.role === 'assistant') {
-        const swipes = [...keepSwipes, raw];
-        h[li] = { ...h[li], swipes, swipe: swipes.length - 1 };
+        const swipes = [...(keepSwipes?.texts ?? []), ...(draft ? [draft.raw] : []), raw];
+        const swipeBy = [...(keepSwipes?.by ?? []), ...(draft ? [draft.writer] : []), writer ?? null];
+        h[li] = { ...h[li], swipes, swipe: swipes.length - 1, ...(swipeBy.some(Boolean) ? { swipeBy } : {}) };
         applied = { ...state, history: h };
       }
     }
