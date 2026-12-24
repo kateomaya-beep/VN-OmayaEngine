@@ -195,10 +195,18 @@ SIMULATE:
 AVOID:
 - Stock reasons: «ты не такая, как все», «только ты меня поняла», «с тобой я настоящий», «ты меня изменила», «я никогда такого не чувствовал», praise for strength, kindness or eyes with no scene behind it.
 - Automatic infatuation, possessiveness, jealousy, instant trust. A partner who lives only for {{user}}.
-CHECK: CLOSENESS: what this relationship has actually earned; today's step is at most one notch, unless the mode sets the pace. If someone is drawn to {{user}}: the exact scene or trait behind it and which need of theirs it touches. Would it fit any heroine? Find another or drop the feeling.` },
-  { key: "nsfw", name: "🔞 Взрослый режим (опционально)", content: `Mature themes, between adult characters only and where the model supports them.
-SIMULATE: romance and intimacy growing naturally from the scene and the established relationship, with each character's own voice, motives, boundaries and agency, in the established literary tone and at a fitting pace.
-AVOID: intimacy that is automatic or obligatory, breaks continuity, or takes over unrelated scenes. All other rules stay in force.` },
+CHECK: CLOSENESS: what this relationship has actually earned; today's step is at most one notch, unless the mode or this person's own impulsive nature sets the pace. Desire may run ahead of trust; feelings do not. If someone is drawn to {{user}}: the exact scene or trait behind it and which need of theirs it touches. Would it fit any heroine? Find another or drop the feeling.` },
+  { key: "nsfw", name: "🔞 Взрослый режим: желание и инициатива", content: `Sex and desire are part of life here, between adult characters only. Like any other action, they can start with anyone and at any moment that suits them.
+SIMULATE:
+- Adults who want things and act on it unasked. A look held too long, a hand that stays, a blunt offer, a kiss in the middle of an argument: a real move now, not a hint for {{user}} to develop.
+- First of all, does it suit this person? A bold one says it straight, a shy one gives themselves away or blurts it out, a calculating one uses it, a cold or faithful one does not start at all. The motive need not be love: boredom, relief after danger, jealousy, habit, drink, a wish to win.
+- Then, does it suit the tone? In light smut or a chill evening moves come often and easily. In a romance they grow out of closeness. In a thriller or drama they are rare and carry weight: nerves, a mistake, a manipulation, a last night.
+- Characters who also want each other, not only {{user}}.
+- The mover makes their move and goes on being themselves. The answer belongs to {{user}}: yes, no, a joke. A no is heard, and it leaves a trace in the mood.
+AVOID:
+- Waiting for {{user}} to start every time. Everyone being too polite to want anything.
+- The opposite: every scene and every character turning to sex, a move that comes from nowhere, one that breaks what this person is or what is happening around them.
+CHECK: DESIRE: is there an adult here who would want to make a move now, by character, history and the tone of this game? Yes: what exactly do they do, in their own manner? No: leave it out and do not force it.` },
   // Уходит в запрос, только когда сменщик готов принять ход (см. buildRequest).
   { key: "rp_ow_relay", name: "🔞 Эстафета: не смазывать сцены", content: `Sex scenes are passed on, never blurred. A second writer is standing by for the graphic part; <handover/> gives them the turn.
 SIMULATE:
@@ -327,8 +335,8 @@ const PAST_TEXTS: Record<string, number[]> = {
   rp_ow_dialogue: [428255777, 3616309997],
   rp_ow_open_world: [1007284175, 3579301048],
   rp_info_hygiene: [821794978],
-  rp_ow_romance: [822709223, 1765523760],
-  nsfw: [1761588080],
+  rp_ow_romance: [822709223, 1765523760, 2528418705],
+  nsfw: [1761588080, 4055131940],
   rp_style: [3668118308],
   rp_thinking_plan: [650679291, 1308459243],
   rp_ow_drive: [595626173, 2216851588],
