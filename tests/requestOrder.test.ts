@@ -226,14 +226,14 @@ it('план из пресета уходит в тегах даже думаю�
   useOpenWorld();
   let req = await buildRequest(g.project, g.state, 'х');
   expect(req.prefill).toBe('<thinking>\n');
-  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*15\. CONFLICT:/);
+  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*16\. CONFLICT:/);
   expect(endOf(req)).not.toMatch(/\{\{/);
   expect(req.system).not.toContain('CHECK:');
   expect(req.system).not.toContain('KNOWLEDGE: each fact');
   useOpenWorld((b) => (b.builtinKey === 'rp_ow_romance' ? { ...b, enabled: false } : b));
   req = await buildRequest(g.project, g.state, 'х');
   expect(endOf(req)).not.toContain('CLOSENESS');
-  expect(endOf(req)).toContain('14. CONFLICT:');
+  expect(endOf(req)).toContain('15. CONFLICT:');
   // Выключенный блок плана важнее общей настройки.
   patch({ guidedThinking: true });
   useOpenWorld((b) => (b.builtinKey === 'rp_thinking_plan' ? { ...b, enabled: false } : b));

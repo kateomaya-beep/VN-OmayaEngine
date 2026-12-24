@@ -785,6 +785,10 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
   {
     // Пресет «Открытый мир»: без напоминания у хода модель к середине партии снова
     // начинает вести героя по «сюжету».
+    keys: ['rp_ow_worldgen', 'rp_ow_npc'],
+    text: 'You are the storyteller-god: invent places, lore and people freely, never against what is established. Every new person gets a history, a want and a name no AI would pick first.',
+  },
+  {
     keys: ['rp_ow_open_world'],
     text: "Open world: follow the player's choice, never steer back to a plot. The world answers and keeps moving offscreen.",
   },
