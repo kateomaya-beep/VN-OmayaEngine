@@ -17,7 +17,7 @@ import {
 } from './chapters';
 import { isFilterError, mechanicalDigest, splitSummarySections, summarize } from './memoryEngine';
 import { condenseAssistantTurn } from './promptBuilder';
-import { stripStateBlock } from './rpResponse';
+import { storyText } from './rpResponse';
 import { logEvent } from '../shared/logStore';
 
 // СБОРКА ГЛАВ ИЗ ИСТОРИИ — то, чем чинится память задним числом.
@@ -60,7 +60,7 @@ const LIVE_TAIL = 4;
 function lineOf(project: Project, state: RuntimeState, m: TimelineMsg): string {
   let text = m.text;
   if (m.source === 'live' && m.role === 'assistant') {
-    text = condenseAssistantTurn(text, project, state) ?? stripStateBlock(text);
+    text = condenseAssistantTurn(text, project, state) ?? storyText(text);
   }
   return `${m.role === 'user' ? 'ИГРОК' : 'ИГРА'}: ${text.trim()}`;
 }

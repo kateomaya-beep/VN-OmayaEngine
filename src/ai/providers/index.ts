@@ -119,6 +119,12 @@ async function readSse(
   if (!reader) throw new StreamNotStarted('Поток недоступен: у ответа нет тела');
   const dec = new TextDecoder();
   let buf = '';
+  const emitFrame = (frame: string) => {
+    for (const line of frame.split('\n')) {
+      const t = line.trimStart();
+      if (t.startsWith('data:')) onData(t.slice(5).trim());
+    }
+  };
   for (;;) {
     let settled = false;
     let timer!: ReturnType<typeof setTimeout>;
@@ -153,12 +159,13 @@ async function readSse(
     while ((at = buf.indexOf('\n\n')) !== -1) {
       const frame = buf.slice(0, at);
       buf = buf.slice(at + 2);
-      for (const line of frame.split('\n')) {
-        const t = line.trimStart();
-        if (t.startsWith('data:')) onData(t.slice(5).trim());
-      }
+      emitFrame(frame);
     }
   }
+  // Часть шлюзов закрывает поток без завершающей пустой строки — последний кадр
+  // (конец фразы, счёт токенов) оставался в буфере и пропадал.
+  buf = (buf + dec.decode()).replace(/\r\n/g, '\n');
+  if (buf.trim()) emitFrame(buf);
 }
 
 // Текст ответа: строка ИЛИ массив частей ([{type:'text',text:'…'}]) — так отдают
@@ -299,16 +306,38 @@ async function apiFetch(url: string, init: RequestInit): Promise<Response> {
 // обкатанных провайдерах (китайские шлюзы вроде z-ai/GLM чаще отдают 502 с
 // «нечитаемым» телом — их гейтвей не всегда справляется с ответом бэкенда), но
 // причина внешняя: наш запрос корректен, повторный тот же запрос обычно проходит.
-async function withRetry(post: () => Promise<Response>, maxRetries = 2): Promise<Response> {
+//
+// Просит шлюз подождать (Retry-After) — ждём сколько сказано, но не дольше
+// MAX_RETRY_WAIT_MS: дольше честнее показать ошибку. Отмена прерывает и паузу.
+const MAX_RETRY_WAIT_MS = 15_000;
+
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Генерация отменена', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
+async function withRetry(post: () => Promise<Response>, signal?: AbortSignal, maxRetries = 2): Promise<Response> {
   let res = await post();
   for (let i = 0; i < maxRetries && !res.ok && RETRYABLE.has(res.status); i++) {
-    const delay = 700 * (i + 1);
+    const asked = Number(res.headers.get('retry-after')) * 1000 || 0;
+    if (asked > MAX_RETRY_WAIT_MS) break;
+    const delay = Math.max(700 * (i + 1), asked);
     logEvent(
       'warn',
       'llm',
       `HTTP ${res.status} — похоже, временный сбой шлюза, а не наш запрос. Повтор ${i + 1}/${maxRetries} через ${delay} мс.`
     );
-    await new Promise((r) => setTimeout(r, delay));
+    await pause(delay, signal);
     res = await post();
   }
   return res;
@@ -325,13 +354,42 @@ const DEEPSEEK_RE = /deepseek/i;
 // параметр молча не доезжал во втором.
 function samplingFields(req: CompletionRequest, target: string): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  if (typeof req.topP === 'number') out.top_p = req.topP;
-  if (typeof req.frequencyPenalty === 'number') out.frequency_penalty = req.frequencyPenalty;
-  if (typeof req.presencePenalty === 'number') out.presence_penalty = req.presencePenalty;
+  if (req.maxTokens) out[newMaxTokens.has(target) ? 'max_completion_tokens' : 'max_tokens'] = req.maxTokens;
   if (req.disableNativeThinking && DEEPSEEK_RE.test(target) && !noThinkingField.has(target)) {
     out.thinking = { type: 'disabled' };
   }
+  if (noSampling.has(target)) return out;
+  out.temperature = req.temperature;
+  if (typeof req.topP === 'number') out.top_p = req.topP;
+  if (typeof req.frequencyPenalty === 'number') out.frequency_penalty = req.frequencyPenalty;
+  if (typeof req.presencePenalty === 'number') out.presence_penalty = req.presencePenalty;
   return out;
+}
+
+// ОТКАЗ ИЗ-ЗА ТЕМПЕРАТУРЫ ИЛИ ИМЕНИ ПОТОЛКА — запоминаем за моделью. Новые
+// «думающие» (GPT-5, свежие Claude на шлюзах) не принимают температуру вовсе, и
+// раньше это выяснялось КАЖДЫЙ ход заново: отказ потоку, отказ обычному запросу и
+// лишь третий проходил — уже без потока, с пустым экраном до самого конца.
+// Значение вне диапазона («must be between…») — не то же самое: не запоминаем.
+const SAMPLING_KEYS = ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty'];
+function learnParams(target: string, model: string, errText: string): boolean {
+  let learned = false;
+  if (/max_completion_tokens/i.test(errText) && !newMaxTokens.has(target)) {
+    newMaxTokens.add(target);
+    saveLsSet(NEW_MAX_TOKENS_LS_KEY, newMaxTokens);
+    learned = true;
+  }
+  if (
+    /temperature|top_p|(frequency|presence)_penalty/i.test(errText) &&
+    /unsupported|not support|does ?n[o']t support|deprecated|not (allowed|permitted)|unknown|unrecognized|only the default/i.test(errText) &&
+    !noSampling.has(target)
+  ) {
+    noSampling.add(target);
+    saveLsSet(NO_SAMPLING_LS_KEY, noSampling);
+    learned = true;
+    logEvent('warn', 'llm', `«${model}» не принимает температуру и штрафы — больше не шлём (ползунки выборки на неё не действуют).`);
+  }
+  return learned;
 }
 
 function requireModel(model: string | undefined): string {
@@ -527,6 +585,9 @@ export function forgetLearnedModelQuirks(): void {
     THINK_OFF_NO_LS_KEY,
     EFFORT_FLOOR_LS_KEY,
     EFFORT_CEIL_LS_KEY,
+    NO_SAMPLING_LS_KEY,
+    NEW_MAX_TOKENS_LS_KEY,
+    NO_STREAM_USAGE_LS_KEY,
   ]) {
     try {
       localStorage.removeItem(k);
@@ -544,6 +605,9 @@ export function forgetLearnedModelQuirks(): void {
   effortCeil.clear();
   noThinkingField.clear();
   noPrefillTargets.clear();
+  noSampling.clear();
+  newMaxTokens.clear();
+  noStreamUsage.clear();
   logEvent('info', 'llm', 'Выученные особенности моделей сброшены — движок определит их заново.');
 }
 
@@ -583,7 +647,6 @@ const GEMINI3_RE = /gemini-?(?:[3-9]|\d{2})/i;
 // Neon — ещё и xhigh (по умолчанию high). Источники: документация Gemini API
 // (thinking, OpenAI compatibility) и разборы провайдеров — см. историю изменений.
 const GEMINI4_XHIGH_RE = /gemini-?4[-_ .]?(hydrogen|neon)/i;
-const GEMINI4_RE = /gemini-?4/i;
 
 /** Ступень для Gemini 3+ из нашей шкалы: выкл → low, макс → xhigh (где есть) или high. */
 function geminiLevel(target: string, e: string): string {
@@ -657,6 +720,10 @@ forgetStaleLearned();
 const noEffortTargets = loadLsSet(NO_EFFORT_LS_KEY);
 
 const noThinkingField = loadLsSet(NO_THINKING_FIELD_LS_KEY);
+const NO_SAMPLING_LS_KEY = 'nf_no_sampling';
+const noSampling = loadLsSet(NO_SAMPLING_LS_KEY);
+const NEW_MAX_TOKENS_LS_KEY = 'nf_new_max_tokens';
+const newMaxTokens = loadLsSet(NEW_MAX_TOKENS_LS_KEY);
 function rememberNoThinkingField(key: string): void {
   noThinkingField.add(key);
   saveLsSet(NO_THINKING_FIELD_LS_KEY, noThinkingField);
@@ -871,9 +938,7 @@ const openAiCompatible: Provider = {
     const effort = effortFor(target, req.reasoningEffort);
     const body: Record<string, unknown> = {
       model,
-      temperature: req.temperature,
       messages,
-      ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}),
       ...(effort ? { reasoning_effort: effort } : {}),
       ...samplingFields(req, target),
       ...offFields(target, req.reasoningEffort),
@@ -886,7 +951,7 @@ const openAiCompatible: Provider = {
         headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify(b),
       }));
-    let res = await withRetry(() => post(body));
+    let res = await withRetry(() => post(body), req.signal);
     // Адаптация под капризы шлюзов: параметры вне базового набора OpenAI-совместимые
     // провайдеры принимают по-разному. На 400 пробуем починить тело и повторить ОДИН раз:
     //  - reasoning_effort не знают многие (или не принимают 'none') → убираем;
@@ -977,7 +1042,11 @@ const openAiCompatible: Provider = {
       }
       // Reasoning-модели (o-series, gpt-5 и их клоны на шлюзах) принимают только
       // temperature = 1 и отвечают 400 на любое другое значение.
-      if (/temperature/i.test(errText) && 'temperature' in b2) {
+      learnParams(target, model, errText);
+      if (noSampling.has(target) && 'temperature' in b2) {
+        for (const k of SAMPLING_KEYS) delete b2[k];
+        fixes.push('без температуры и штрафов');
+      } else if (/temperature/i.test(errText) && 'temperature' in b2) {
         delete b2.temperature;
         fixes.push('без temperature');
       }
@@ -1105,19 +1174,17 @@ const openAiCompatible: Provider = {
           },
           body: JSON.stringify({
             model,
-            temperature: req.temperature,
             messages,
             stream: true,
             // Цифры запроса (usage) в последнем кадре — по ним калибруется счёт
             // токенов. Шлюз, который этого поля не знает, запоминаем и больше не просим.
             ...(noStreamUsage.has(target) ? {} : { stream_options: { include_usage: true } }),
-            ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}),
             ...(e ? { reasoning_effort: e } : {}),
             ...samplingFields(req, target),
             ...off,
             ...(req.stop?.length ? { stop: req.stop } : {}),
           }),
-        })
+        }), req.signal
       ));
     let res = await postStream(effort);
     if (res.status === 400 && !noStreamUsage.has(target)) {
@@ -1127,6 +1194,10 @@ const openAiCompatible: Provider = {
         saveLsSet(NO_STREAM_USAGE_LS_KEY, noStreamUsage);
         res = await postStream(effort);
       }
+    }
+    // Не принял температуру или имя потолка — чиним здесь же, оставаясь в потоке.
+    if (res.status === 400 && learnParams(target, model, await res.clone().text().catch(() => ''))) {
+      res = await postStream(effort);
     }
     // Не принял выключение думалки — убираем его и переспрашиваем потоком же.
     if (res.status === 400 && hasOffFields(off)) {
@@ -1174,6 +1245,9 @@ const openAiCompatible: Provider = {
       }
     }
     if (!res.ok) {
+      // Ключ, оплата, доступ, лимит: обычный запрос получит тот же отказ. Повторять —
+      // только тратить время и попытки у лимита.
+      if ([401, 402, 403, 429].includes(res.status)) throw providerHttpError(res.status, await res.text().catch(() => ''));
       // Всё остальное чинит обычный путь (префилл, вложения, лимиты токенов) —
       // там эти починки уже написаны, дублировать их здесь незачем.
       throw new StreamNotStarted(`Поток не открылся: HTTP ${res.status}`);
@@ -1185,6 +1259,7 @@ const openAiCompatible: Provider = {
     const openedAt = Date.now();
     let finishReason: string | undefined;
     let streamUsage: any = null;
+    let streamError = '';
     try {
       await readSse(res, (data) => {
         if (data === '[DONE]') return;
@@ -1194,6 +1269,8 @@ const openAiCompatible: Provider = {
         } catch {
           return; // мусорная строка в потоке — пропускаем, ход из-за неё не теряем
         }
+        // Ошибка кадром внутри «успешного» потока (так делают OpenRouter и прокси).
+        if (ev?.error) streamError = String(ev.error.message ?? ev.error).slice(0, 300);
         if (ev?.usage) streamUsage = ev.usage;
         const fr = ev?.choices?.[0]?.finish_reason;
         if (typeof fr === 'string') finishReason = fr;
@@ -1229,7 +1306,8 @@ const openAiCompatible: Provider = {
       // выбрасывать его хуже, чем отдать короткий ход.
       logEvent('warn', 'llm', 'Поток оборвался на середине — отдаю то, что успело прийти: ' + (e as Error).message);
     }
-    if (!started) throw new StreamNotStarted('Поток закрылся, не прислав ни одного куска текста');
+    if (!started) throw new StreamNotStarted(streamError || 'Поток закрылся, не прислав ни одного куска текста');
+    if (streamError) logEvent('warn', 'llm', 'Шлюз оборвал поток ошибкой — отдаю то, что успело прийти: ' + streamError);
     // Поток пришёл «лесенкой» (перенос после каждого куска). Первый подозреваемый —
     // наша просьба прислать usage в конце потока (stream_options): часть прокси на
     // неё переключается на другой режим отдачи. Больше её этому шлюзу не шлём.
@@ -1317,7 +1395,7 @@ const anthropic: Provider = {
           messages,
           ...(req.stop?.length ? { stop_sequences: req.stop } : {}),
         }),
-      })
+      }), req.signal
     );
     if (!res.ok) throw providerHttpError(res.status, await res.text().catch(() => ''));
     const data = await res.json();
@@ -1370,7 +1448,7 @@ anthropic.completeStream = async function completeStream(conn, apiKey, req, onDe
         messages,
         ...(req.stop?.length ? { stop_sequences: req.stop } : {}),
       }),
-    })
+    }), req.signal
   );
   if (!res.ok) throw new StreamNotStarted(`Поток не открылся: HTTP ${res.status}`);
   let out = '';

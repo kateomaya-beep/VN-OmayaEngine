@@ -491,8 +491,6 @@ export function normalizeTurnLength(v: any): { min: number; max: number } {
 // Всё остальное — сеттинг, персонажи, лорбук, память, свёртка — общее для обоих.
 export type NarrativeMode = 'vn' | 'rp';
 
-export const DEFAULT_NARRATIVE_MODE: NarrativeMode = 'vn';
-
 export function normalizeNarrativeMode(v: unknown): NarrativeMode {
   return v === 'rp' ? 'rp' : 'vn';
 }

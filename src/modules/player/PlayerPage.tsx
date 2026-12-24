@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { markOpened } from '../../storage/lastOpened';
 import { usePlayerStore } from './playerStore';
 import { isDefaultSpriteDisplay, normalizeNarrativeMode } from '../../shared/types';
@@ -32,7 +32,6 @@ type Setup = 'launch' | 'play';
 
 export function PlayerPage() {
   const { projectId } = useParams();
-  const nav = useNavigate();
   const t = useT();
   const s = usePlayerStore();
   // Универсальные заметки (все проекты) — для индикатора на иконке заметок.

@@ -130,7 +130,7 @@ export function LorebookEntriesEditor({
                   onChange={(ev) => patch(e.id, (x) => (x.priority = Number(ev.target.value)))}
                 />
               </div>
-              <label className="label">Ключи (через запятую)</label>
+              <label className="label">Ключи (через запятую; русские окончания учитываются; можно /регэксп/i без запятых)</label>
               <input
                 className="input mb-2"
                 placeholder="Арес, кулон, тайна..."

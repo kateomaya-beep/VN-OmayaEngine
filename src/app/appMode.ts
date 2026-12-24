@@ -28,11 +28,6 @@ function load(): NarrativeMode | null {
 
 let current = load();
 
-// Не-хук доступ: сборка промпта и движок спрашивают режим вне React.
-export function getAppMode(): NarrativeMode | null {
-  return current;
-}
-
 interface AppModeStore {
   /** null — режим ещё не выбран, показываем экран развилки. */
   mode: NarrativeMode | null;

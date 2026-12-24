@@ -32,7 +32,7 @@ import { TokenCounter } from '../player/components/TokenCounter';
 import { uid } from '../../shared/utils';
 import { downloadBlob } from '../../storage/zip';
 import type { AdvancedPromptBlock, LlmRole } from '../../shared/types';
-import { DEFAULT_TURN_LENGTH, TURN_LENGTH_BOUNDS, TURN_LENGTH_PRESETS, DEFAULT_BAN_WORDS, normalizeNarrativeMode, type NarrativeMode } from '../../shared/types';
+import { DEFAULT_TURN_LENGTH, TURN_LENGTH_BOUNDS, TURN_LENGTH_PRESETS, DEFAULT_BAN_WORDS, type NarrativeMode } from '../../shared/types';
 import { ExactTokensNote, TokenBadge } from '../../shared/TokenBadge';
 import { turnMaxTokens } from '../../ai/turnLimits';
 import { effortSuppressed, forgetLearnedModelQuirks, lastSentEffort } from '../../ai/providers';

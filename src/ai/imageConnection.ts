@@ -78,11 +78,6 @@ function fromProject(ig: ImageGenConfig): ImageConnection | null {
   return { providerKind: ig.providerKind, baseUrl: ig.baseUrl, model: ig.model, availableModels: ig.availableModels };
 }
 
-/** Показываемое подключение: общее, а пока его нет — то, что настроено в проекте. */
-export function effectiveConnection(project?: Project | null): ImageConnection {
-  return getImageConnection() ?? (project?.imageGen ? fromProject(project.imageGen) : null) ?? { providerKind: 'gemini' };
-}
-
 /**
  * Настройки картинок для генерации: проектные (стиль, рефы, кадр) + общее
  * подключение поверх. Общего ещё нет, а в проекте подключение настроено —

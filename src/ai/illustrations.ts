@@ -4,7 +4,7 @@ import { composeCgPrompt } from './imagePrompt';
 import { imageGenFor } from './imageConnection';
 import { renderImage, resolveCast } from './imageCast';
 import { resolvePerson, type Person } from './characterRegistry';
-import { ILLUSTRATION_RE, stripStateBlock } from './rpResponse';
+import { ILLUSTRATION_RE, storyText, stripStateBlock } from './rpResponse';
 
 // ИЛЛЮСТРАЦИИ В ТЕКСТОВОМ РП.
 //
@@ -147,7 +147,7 @@ export async function drawIllustration(
       people,
       // Пустая подпись (рисуем по просьбе, без уточнения) — момент выбирает воркер.
       moment: caption.trim() || undefined,
-      recent: opts.recent ? stripStateBlock(opts.recent) : lastStory ? stripStateBlock(lastStory.content) : undefined,
+      recent: opts.recent ? storyText(opts.recent) : lastStory ? storyText(lastStory.content) : undefined,
     });
     prompt = res.prompt;
     blockOutput = res.blockOutput;

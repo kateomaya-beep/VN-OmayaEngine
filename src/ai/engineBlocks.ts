@@ -62,10 +62,6 @@ const DYN_NAMES: Partial<Record<DynamicSource, string>> = {
   history: '💬 История переписки',
 };
 
-export function engineKeys(mode: EngineMode): string[] {
-  return (mode === 'rp' ? RP_ENGINE : VN_ENGINE).map((d) => d.key);
-}
-
 /** Текст блока движка по ключу — для «↺ вернуть по умолчанию». */
 export function engineBlockContent(mode: EngineMode, key: string): string | null {
   const src = mode === 'rp' ? defaultRpPreset().blocks : defaultPreset().blocks;

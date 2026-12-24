@@ -15,7 +15,6 @@ import {
   naiMaxCharacters,
   naiModel,
   naiSize,
-  naiSteps,
   naiSupportsRefs,
   naiUcPresetText,
   normalizeNaiScene,

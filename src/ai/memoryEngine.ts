@@ -6,7 +6,6 @@ import { SUMMARIZER_PROMPT, ARCS_ADDENDUM } from './directorPrompt';
 import {
   addArcStages,
   buildTimeline,
-  chapterKeys,
   chaptersOf,
   coverage,
   dropArcStagesOf,
@@ -23,8 +22,8 @@ import {
 import { condenseAssistantTurn, lastFixedContextTokens } from './promptBuilder';
 // Свёртке служебная сводка мира не нужна: в РП она едет хвостом каждого ответа, и
 // без этого саммарайзер пересказывал бы JSON вместо сцены.
-import { stripStateBlock } from './rpResponse';
-import { estimateTokens, uid } from '../shared/utils';
+import { storyText } from './rpResponse';
+import { estimateTokens } from '../shared/utils';
 import { pushToast, updateToast } from '../shared/toast';
 import { useLang } from '../shared/i18n';
 import { logEvent } from '../shared/logStore';
@@ -74,15 +73,17 @@ const HYSTERESIS = 0.6;
 // запроса КАЖДЫЙ ход. Живёт только в памяти вкладки — после перезагрузки пробуем
 // снова сразу. Ход игрока при этом не страдает: история остаётся целой.
 const FAIL_BACKOFF_TURNS = 3;
-let lastFailedTurn = -1e9;
-/** Ход последней неудачной свёртки (для индикатора здоровья памяти); null — не было. */
+// Вместе с id проекта: иначе неудача на 50-м ходу одной истории запрещала свёртку в
+// другой, пока та сама не дорастёт до 50-го хода.
+let lastFailed: { projectId: string; turn: number } | null = null;
 /** Ручная свёртка («Свернуть сейчас») не ждёт пару ходов после неудачи. */
 export function resetFoldBackoff(): void {
-  lastFailedTurn = -1e9;
+  lastFailed = null;
 }
 
-export function lastFoldFailureTurn(): number | null {
-  return lastFailedTurn > 0 ? lastFailedTurn : null;
+/** Ход последней неудачной свёртки этой истории (для индикатора здоровья памяти); null — не было. */
+export function lastFoldFailureTurn(projectId: string): number | null {
+  return lastFailed?.projectId === projectId ? lastFailed.turn : null;
 }
 
 // Сколько последних сообщений истории влезает в `budgetTokens`. Ограничено сверху
@@ -100,7 +101,7 @@ function keepWithinTokens(
   for (let i = state.history.length - 1; i >= 0 && keep < maxMessages; i--) {
     const m = state.history[i];
     const text =
-      m.role === 'assistant' ? condenseAssistantTurn(m.content, project, state) ?? stripStateBlock(m.content) : m.content;
+      m.role === 'assistant' ? condenseAssistantTurn(m.content, project, state) ?? storyText(m.content) : m.content;
     const t = estimateTokens(text);
     if (keep >= 4 && used + t > budgetTokens) break;
     used += t;
@@ -117,7 +118,7 @@ function keepWithinTokens(
 export function liveHistoryTokens(project: Project, state: RuntimeState): number {
   return state.history.reduce((sum, m) => {
     const text =
-      m.role === 'assistant' ? condenseAssistantTurn(m.content, project, state) ?? stripStateBlock(m.content) : m.content;
+      m.role === 'assistant' ? condenseAssistantTurn(m.content, project, state) ?? storyText(m.content) : m.content;
     return sum + estimateTokens(text);
   }, 0);
 }
@@ -470,7 +471,9 @@ export async function maybeCompress(
   const dueBySize = liveTokens > allowance && state.history.length >= keep + 4;
 
   if ((!force && !dueByCount && !dueBySize) || state.history.length <= keep) return state;
-  if (state.turnCount - lastFailedTurn < FAIL_BACKOFF_TURNS) {
+  // Отрицательная разница — игрок откатился до неудачи: пауза больше не нужна.
+  const sinceFail = lastFailed?.projectId === project.id ? state.turnCount - lastFailed.turn : -1;
+  if (sinceFail >= 0 && sinceFail < FAIL_BACKOFF_TURNS) {
     logEvent('info', 'memory', `Свёртка недавно не удалась — жду ещё ход-другой перед повтором (история цела)`);
     return state;
   }
@@ -499,7 +502,7 @@ export async function maybeCompress(
   // свёртка едва уходила под лимит и через несколько ходов запускалась снова
   // («саммари каждые шесть сообщений»).
   const asText = (m: LlmMessage): string =>
-    m.role === 'assistant' ? condenseAssistantTurn(m.content, project, state) ?? stripStateBlock(m.content) : m.content;
+    m.role === 'assistant' ? condenseAssistantTurn(m.content, project, state) ?? storyText(m.content) : m.content;
   const staleText = stale.map(asText);
 
   // Открытая глава и её дословный текст — свёртка допишет её, а не начнёт новую.
@@ -550,18 +553,22 @@ export async function maybeCompress(
   // исчезало навсегда — при том что сцены аккуратно сворачивались в эпизоды. Один
   // сюжет жил по двум разным правилам хранения. Теперь сообщения, отправленные на
   // сворачиваемых ходах, идут в тот же транскрипт, вперемешку со сценами.
-  const foldedTurns = new Set<number>();
-  for (const m of stale) {
-    const t = (m as { turn?: number }).turn;
-    if (typeof t === 'number') foldedTurns.add(t);
-  }
-  const firstTurn = Math.max(0, state.turnCount - Math.ceil(stale.length / 2));
+  //
+  // Ровно сворачиваемые ходы: раньше бралось всё, что старше условной границы, — вся
+  // прежняя переписка шла в каждую свёртку заново, а с ней и ещё не свёрнутая.
+  const lt = liveTurns(state);
+  const phoneFrom = state.memory.foldedMsgCount ? lt[0] : 0;
+  const phoneTo = lt[stale.length - 1];
   const phoneLines: string[] = [];
   for (const chat of state.phone?.chats || []) {
-    const who = (id?: string) => chat.participantIds.find((p) => p === id) || id || 'кто-то';
+    const who = (id = chat.kind === 'group' ? undefined : chat.participantIds[0]) =>
+      project.characters.find((c) => c.id === id)?.name ||
+      state.gm.registry?.find((r) => r.id === id || r.sheetId === id)?.canonicalName ||
+      id ||
+      'кто-то';
     for (const m of chat.messages) {
       // Берём сообщения того же периода, что и сворачиваемые ходы.
-      if (typeof m.turn === 'number' ? m.turn > firstTurn : true) continue;
+      if (typeof m.turn !== 'number' || m.turn < phoneFrom || m.turn > phoneTo) continue;
       const body = m.text?.trim() || (m.attachedAssetId || m.photoPrompt ? '[фото]' : '');
       if (!body) continue;
       const when = m.storyDate ? `[${m.storyDate}${m.storyTime ? ` ${m.storyTime}` : ''}] ` : '';
@@ -644,7 +651,7 @@ export async function maybeCompress(
         `Саммарайзер вернул непригодный ответ (${raw.length} симв., эпизод ${episode.trim().length} симв.) — история НЕ обрезана`,
         raw.slice(0, 500)
       );
-      lastFailedTurn = state.turnCount;
+      lastFailed = { projectId: project.id, turn: state.turnCount };
       return state;
     }
 
@@ -652,7 +659,6 @@ export async function maybeCompress(
     // описывает, и вторая глава о том же не появится.
     const fromMsg = state.memory.foldedMsgCount + 1;
     const toMsg = state.memory.foldedMsgCount + stale.length;
-    const lt = liveTurns(state);
     const fromTurn = lt[0];
     const toTurn = lt[stale.length - 1];
     const header = parseChapterHeader(episode);
@@ -783,7 +789,7 @@ export async function maybeCompress(
       tt('Ошибка автосаммари: ', 'Auto-summary error: ') + (e as Error).message
     );
     logEvent('error', 'memory', 'Саммаризация не удалась: ' + (e as Error).message);
-    lastFailedTurn = state.turnCount;
+    lastFailed = { projectId: project.id, turn: state.turnCount };
     return state; // graceful: keep verbatim history, retry a couple of turns later
   }
 }

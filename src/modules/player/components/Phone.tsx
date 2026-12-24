@@ -144,7 +144,6 @@ export function PhoneWindow({ open, onClose }: { open: boolean; onClose: () => v
   const [chatId, setChatId] = useState<string | null>(null);
   if (!open || !cfg.enabled || !s.project || !s.state) return null;
   const project = s.project;
-  const phone = s.state.phone;
   const balance = s.state.statValues[PHONE_BALANCE_STAT] ?? 0;
   const wallpaperKey = project.assets.find((a) => a.id === cfg.wallpaperAssetId)?.blobKey;
 
@@ -152,16 +151,6 @@ export function PhoneWindow({ open, onClose }: { open: boolean; onClose: () => v
     setChatId(id);
     s.markChatRead(id);
   };
-
-  const Screen = ({ title, children }: { title: string; children: ReactNode }) => (
-    <div className="absolute inset-0 flex flex-col">
-      <div className="flex items-center gap-2 px-3 py-3 bg-black/30 backdrop-blur-md">
-        <button className="text-white/90 text-xl leading-none" onClick={() => setApp('home')}>‹</button>
-        <div className="font-semibold text-white">{title}</div>
-      </div>
-      <div className="flex-1 overflow-y-auto scrollbar-thin p-3 text-white">{children}</div>
-    </div>
-  );
 
   return createPortal(
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-3" onClick={onClose}>

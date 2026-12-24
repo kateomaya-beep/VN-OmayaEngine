@@ -8,7 +8,7 @@ import { effectiveImageModel } from './imageProvider';
 import { naiMaxCharacters, naiModel, splitNaiPrompt } from './novelai';
 import { NAI_TAG_RULES, appearanceTagsOf, naiModelRules, parseNaiWorker } from './novelaiPrompt';
 import { scenePeople } from './illustrations';
-import { stripStateBlock } from './rpResponse';
+import { storyText } from './rpResponse';
 import { withPreset } from './presetPassThrough';
 
 // РУЧНОЙ РЕЖИМ СТУДИИ: ассистент картинок. Человек пишет по-простому («Тони и
@@ -90,7 +90,7 @@ function sceneContext(project: Project, state: RuntimeState): string {
   const rp = normalizeNarrativeMode(project.mode) === 'rp';
   const last = rp ? [...state.history].reverse().find((m) => m.role === 'assistant') : undefined;
   const recent =
-    (last ? stripStateBlock(last.content) : '') ||
+    (last ? storyText(last.content) : '') ||
     (state.lastTurn?.beats || [])
       .filter((b): b is Extract<typeof b, { text: string }> => 'text' in b && !!b.text)
       .map((b) => b.text)

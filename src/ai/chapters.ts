@@ -5,7 +5,6 @@ import type {
   MemoryBookEntry,
   MemoryState,
   Project,
-  RawArchiveChunk,
   RuntimeState,
 } from '../shared/types';
 import { estimateTokens, uid } from '../shared/utils';
@@ -28,8 +27,9 @@ const RU_VOWEL_END = /[аяоеёиыуюйьэ]$/u;
 // находил «Микасу» и «Микасой» — запись молчала ровно тогда, когда о человеке
 // говорили. Поэтому у русских слов длиной от пяти букв отрезаем гласную на конце
 // и разрешаем до трёх букв окончания. Короткие на согласную (Эрен, дом) получают
-// окончание с гласной (Эрена, дома). Короткие на гласную (Леви, Анна) — точно:
-// иначе «Леви» ловил бы «левый».
+// окончание с гласной (Эрена, дома). Короткие на -а/-я (Анна, Мира,
+// Катя) — только настоящие падежные окончания. Прочие короткие на гласную (Леви) —
+// точно: иначе «Леви» ловил бы «левый».
 function wordPattern(w: string): string {
   const lw = w.toLowerCase();
   if (CYR.test(lw)) {
@@ -38,6 +38,9 @@ function wordPattern(w: string): string {
       return escapeRegex(stem) + '\\p{L}{0,3}';
     }
     if (lw.length >= 3 && !RU_VOWEL_END.test(lw)) return escapeRegex(lw) + '(?:[аеуоыи]\\p{L}{0,2})?';
+    if (lw.length >= 3 && /[ая]$/u.test(lw)) {
+      return escapeRegex(lw.slice(0, -1)) + '(?:[аяыиеую]|[оеё][йю]|[ая]м|[ая]ми|[ая]х)';
+    }
     return escapeRegex(lw);
   }
   if (lw.length >= 4 && /^[a-z]+$/.test(lw)) return escapeRegex(lw) + '(?:s|es)?';
@@ -71,11 +74,6 @@ export function chaptersOf(memory: MemoryState): MemoryBookEntry[] {
     .filter((e) => e.kind === 'chapter')
     .slice()
     .sort((a, b) => (a.toMsg ?? a.turn * 2) - (b.toMsg ?? b.turn * 2) || a.turn - b.turn);
-}
-
-/** Номер главы для людей: порядковый среди действующих глав, 1-based (0 — выключена). */
-export function chapterNumber(memory: MemoryState, id: string): number {
-  return chaptersOf(memory).filter((c) => c.mode !== 'off').findIndex((c) => c.id === id) + 1;
 }
 
 /** Глава описывает ещё НЕ свёрнутые сообщения (их модель видит дословно). */
@@ -117,7 +115,8 @@ export function parseTranscript(text: string): LlmMessage[] {
   for (const part of parts) {
     const m = /^(ИГРОК|ИГРА|PLAYER|GAME):\s([\s\S]*)$/.exec(part.trim());
     if (!m) continue;
-    const content = m[2].trim();
+    // Архивы прежних версий хранят и план размышления (<thinking>) — это не история.
+    const content = m[2].replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim();
     if (!content) continue;
     out.push({ role: m[1] === 'ИГРОК' || m[1] === 'PLAYER' ? 'user' : 'assistant', content });
   }

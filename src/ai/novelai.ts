@@ -652,7 +652,7 @@ export function naiBodyV4(r: NaiRequest): FormData {
   const form = new FormData();
   if (r.refs?.length) {
     // Каждая картинка — своей частью director_ref_N, в JSON — ссылки на них (как веб-клиент).
-    params.director_reference_images_cached = r.refs.map((x, i) => ({
+    params.director_reference_images_cached = r.refs.map((_, i) => ({
       cache_secret_key: Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join(''),
       data: `director_ref_${i}`,
     }));

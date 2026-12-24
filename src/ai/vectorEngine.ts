@@ -1,6 +1,7 @@
 import type { Project } from '../shared/types';
 import { embeddingsConnectionFor } from './sideConnections';
 import { getApiKey } from './keys';
+import { netFetch } from './providers';
 import { logEvent } from '../shared/logStore';
 
 // Векторизация памяти (см. CR v2 §E3): подсос релевантного из "сырого архива"
@@ -26,6 +27,15 @@ function getWorker(): Worker {
       pending.delete(id);
       if (ok) p.resolve(vectors);
       else p.reject(new Error(error));
+    };
+    // Воркер не загрузился — ответов не будет. Без этого прогрев архива зависал до
+    // перезагрузки страницы.
+    worker.onerror = (e) => {
+      const err = new Error(e.message || 'модель поиска по смыслу не загрузилась');
+      for (const p of pending.values()) p.reject(err);
+      pending.clear();
+      worker?.terminate();
+      worker = null;
     };
   }
   return worker;
@@ -56,7 +66,8 @@ async function embedCustom(project: Project, texts: string[]): Promise<number[][
   const timer = setTimeout(() => ctrl.abort(), EMBED_REQUEST_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(`${base}/embeddings`, {
+    // Через прокси лаунчера, как и остальные запросы: напрямую упирались в CORS.
+    res = await netFetch(`${base}/embeddings`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

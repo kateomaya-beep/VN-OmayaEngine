@@ -1,6 +1,5 @@
 import { uid } from '../shared/utils';
 import type { PromptBlock, PromptPreset } from './promptPreset';
-import type { PresetSlot } from './presetSettings';
 
 // АССИСТЕНТ И ПРЕСЕТ ПРОМПТА. Ассистент видит активный пресет режима (тот, что
 // реально уходит в запрос: альтернативный, профиль модели или стандартный) и
@@ -117,9 +116,3 @@ export function applyAssistantPresetOps(preset: PromptPreset, ops: any[]): Prese
   return { preset: { ...preset, blocks }, labels };
 }
 
-/** Откат правок пресета: снимок до них и куда его вернуть. */
-export interface PresetRevert {
-  kind: 'restorePreset';
-  slot: PresetSlot;
-  before: PromptPreset;
-}

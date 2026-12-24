@@ -14,7 +14,7 @@ import { parseAiResponse, applyStatChanges, applyRelationshipChanges, extractThi
 import { mergeWorldState, recordChatEvent } from './gameMaster';
 import { selectAssets } from './assetSelector';
 import { rollRandomEvent, forcedEvent, rollRandomSms } from './randomEvents';
-import { dropPrefill, parseRpResponse, rpTurn, streamingProse, streamingThinking, stripStateBlock, stripThinkingBlocks, repairChunkBreaks } from './rpResponse';
+import { dropPrefill, parseRpResponse, rpTurn, streamingProse, streamingThinking, storyText, repairChunkBreaks } from './rpResponse';
 import { choiceModeOf, validateChoices } from './choiceMode';
 import { RP_STATE_OPEN, RP_STATE_BLOCK_KEY } from './rpPreset';
 import { protagonistName } from './macros';
@@ -786,7 +786,7 @@ async function runTurnOnce(
   // адженда/крючками. Показываем отклонённый вариант и требуем другой.
   const rejectedText = rejectedTurn?.trim()
     ? mode === 'rp'
-      ? stripThinkingBlocks(stripStateBlock(rejectedTurn))
+      ? storyText(rejectedTurn)
       : condenseAssistantTurn(rejectedTurn, project, state) ?? rejectedTurn
     : '';
   const rerollDirective = rejectedText

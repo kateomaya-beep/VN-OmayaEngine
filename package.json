@@ -9,7 +9,8 @@
     "dev:clean": "vite --force",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@huggingface/tokenizers": "^0.1.3",
@@ -30,11 +31,11 @@
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.2",
     "autoprefixer": "^10.4.20",
-    "playwright-core": "^1.47.2",
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.13",
     "typescript": "^5.6.2",
-    "vite": "^5.4.8"
+    "vite": "^5.4.8",
+    "vitest": "^2.1.9"
   },
   "comment:overrides": "onnxruntime-node — нативная Node-зависимость @huggingface/transformers с os:[win32,darwin,linux], из-за чего npm install падает на Android/Termux (EBADPLATFORM). Мы используем transformers ТОЛЬКО в браузере (Web Worker → onnxruntime-web/wasm), нодовый бэкенд не грузится. Алиасим onnxruntime-node на кросс-платформенный onnxruntime-web, чтобы установка проходила везде.",
   "overrides": {

@@ -1,14 +1,31 @@
 import type { LorebookEntry } from '../shared/types';
+import { memoryKeyHit } from './chapters';
 
-// Scan recent text for lorebook keys (case-insensitive, word boundaries) and
-// return the entries to inject, always-active first, then by priority (see ТЗ §6.3).
+// Какие записи лорбука сработали на свежем тексте: сперва постоянные, затем по
+// приоритету (см. ТЗ §6.3). Ключи ищутся так же, как у меморибука, — с русскими
+// окончаниями: раньше ключ «Академия» молчал на «в Академии». Ключ вида
+// /шаблон/флаги — регулярное выражение, как в World Info Таверны.
 
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function regexKey(key: string): RegExp | null | undefined {
+  const m = /^\/(.+)\/([a-z]*)$/s.exec(key);
+  if (!m) return undefined;
+  try {
+    // g/y запоминают место прошлого совпадения — для проверки «есть ли» они вредны.
+    return new RegExp(m[1], m[2].replace(/[gy]/g, ''));
+  } catch {
+    return null; // битый шаблон просто не срабатывает
+  }
+}
+
+function keyHit(key: string, text: string): boolean {
+  const re = regexKey(key);
+  if (re !== undefined) return !!re && re.test(text);
+  // Ключ без букв и цифр (эмодзи, «???») — простым поиском.
+  if (!/[\p{L}\p{N}]/u.test(key)) return text.includes(key);
+  return memoryKeyHit(key, text);
 }
 
 export function matchLorebook(entries: LorebookEntry[], recentText: string): LorebookEntry[] {
-  const text = recentText.toLowerCase();
   const active = new Map<string, LorebookEntry>();
 
   for (const e of entries) {
@@ -19,9 +36,7 @@ export function matchLorebook(entries: LorebookEntry[], recentText: string): Lor
     for (const key of e.keys) {
       const k = key.trim();
       if (!k) continue;
-      // Unicode-aware "boundary": key surrounded by non-letter or string ends.
-      const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(k.toLowerCase())}([^\\p{L}\\p{N}]|$)`, 'u');
-      if (re.test(text)) {
+      if (keyHit(k, recentText)) {
         active.set(e.id, e);
         break;
       }

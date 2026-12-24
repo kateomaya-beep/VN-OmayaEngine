@@ -170,5 +170,3 @@ export const aiTurnSchema = z.object({
   chapterEvent: z.enum(['chapter_end', 'cg_moment']).nullable().default(null),
   worldState: worldStateSchema,
 });
-
-export type ParsedAiTurn = z.infer<typeof aiTurnSchema>;

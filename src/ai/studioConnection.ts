@@ -77,15 +77,6 @@ export function studioConnection(): { conn: ApiConnection; keyRole: string } | n
 }
 
 /**
- * Запрос текстовой задачи студии: со своим подключением — его модель (модель
- * «саммари» проекта к чужому адресу не подходит), без него — как был.
- */
-export function studioRequest(req: CompletionRequest): CompletionRequest {
-  const c = studioConnection();
-  return c ? { ...req, connection: c, model: c.conn.model } : req;
-}
-
-/**
  * Текстовая задача студии. Ошибка подписывается, через какое подключение шёл
  * запрос: иначе «401 — неверный ключ» читается как беда основного подключения,
  * которое при этом исправно пишет историю.

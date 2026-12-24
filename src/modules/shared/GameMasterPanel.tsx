@@ -2,8 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Modal, Field } from '../../shared/ui';
 import { useLang } from '../../shared/i18n';
 import { usePlayerStore } from '../player/playerStore';
-import { ApiConnectionField } from '../constructor/editors/ApiConnectionField';
-import { getConnection } from '../../ai/connection';
 import { formatClock } from '../../ai/gameMaster';
 import { scanCharacter, scanEvents, scanAgenda, generateCharacterSheet, type GeneratedSheet } from '../../ai/gmScan';
 import { buildRegistryView, findDuplicatePairs } from '../../ai/characterRegistry';
@@ -13,7 +11,7 @@ import { DEFAULT_MONTHS, RELATIONSHIP_FIELDS, RELATIONSHIP_META, normalizeNarrat
 import { payableResources } from '../../ai/choiceMode';
 import type {
   Project, MemoryConfig, VectorizationMode, GmCharacter, GameMasterState, RelationshipStats,
-  AssetSelectorSource, CharacterRole, MemoryState,
+  CharacterRole, MemoryState,
 } from '../../shared/types';
 import { rebuildStoryState, liveHistoryTokens, liveHistoryAllowance, lastFoldFailureTurn } from '../../ai/memoryEngine';
 import { buildRequest, selectMemory } from '../../ai/promptBuilder';
@@ -21,7 +19,6 @@ import { chaptersOf, coverage, archiveRanges } from '../../ai/chapters';
 import { MemorybookTab, ArcsTab } from './MemorybookTab';
 import { useChapterJob, runChapterJob } from '../player/chapterJob';
 import { getPresetSettings } from '../../ai/presetSettings';
-import { estimateTokens } from '../../shared/utils';
 import { TokenBadge } from '../../shared/TokenBadge';
 import { useConnPanel } from './connPanelStore';
 import { FoldRouteBox } from './FoldNow';
@@ -1070,7 +1067,7 @@ function MemoryStatus({ project, L }: { project: Project; L: Lf }) {
   // ЗДОРОВЬЕ ПАМЯТИ: покрыт ли главами каждый свёрнутый кусок истории, удалась ли
   // последняя свёртка, как часто модель пропускает служебную сводку хода.
   const mem = state.memory;
-  const failTurn = lastFoldFailureTurn();
+  const failTurn = lastFoldFailureTurn(project.id);
   const log = state.stateBlockLog || [];
   const miss = log.filter((x) => x.status !== 'ok').length;
   const lost = log.filter((x) => x.status === 'lost').length;

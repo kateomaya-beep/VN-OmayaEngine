@@ -388,7 +388,7 @@ async function compressInBackground(
   const snapshot = st.state;
   if (!project || !snapshot) return { status: 'nothing' };
   compressing = true;
-  const failedBefore = lastFoldFailureTurn();
+  const failedBefore = lastFoldFailureTurn(project.id);
   const t0 = Date.now();
   const epoch = lineEpoch;
   try {
@@ -402,7 +402,7 @@ async function compressInBackground(
     if (!folded && result.memory === snapshot.memory) {
       // Ничего не свернулось: либо не потребовалось, либо запрос свёртки упал
       // (maybeCompress сам показал ошибку и запомнил ход неудачи).
-      const failedNow = lastFoldFailureTurn();
+      const failedNow = lastFoldFailureTurn(project.id);
       return failedNow !== null && failedNow !== failedBefore ? { status: 'failed' } : { status: 'nothing' };
     }
     // Пока шла свёртка, игрок мог сделать ещё ход. Сворачивание УДАЛЯЕТ сообщения

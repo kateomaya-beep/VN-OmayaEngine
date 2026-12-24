@@ -16,10 +16,16 @@ import { logEvent } from '../shared/logStore';
 
 // Тег состояния может приехать обёрнутым в markdown-заборчик (```json … ```) —
 // модели любят так делать, и без этого блок не парсился бы ни разу.
+//
+// Блоков бывает НЕСКОЛЬКО: битая сводка модели, а следом — добранная движком. Тело
+// не может содержать второй открывающий тег, иначе оборванный блок склеился бы с
+// добранным и пропали бы оба.
 const STATE_RE = new RegExp(
-  `${RP_STATE_OPEN}\\s*(?:\`\`\`(?:json)?\\s*)?([\\s\\S]*?)(?:\\s*\`\`\`)?\\s*${RP_STATE_CLOSE}`,
-  'i'
+  `${RP_STATE_OPEN}\\s*(?:\`\`\`(?:json)?\\s*)?((?:(?!${RP_STATE_OPEN})[\\s\\S])*?)(?:\\s*\`\`\`)?\\s*${RP_STATE_CLOSE}`,
+  'gi'
 );
+// Сводка, оборванная потолком ответа: тег открыт, дальше JSON до самого конца.
+const STATE_CUT_RE = new RegExp(`${RP_STATE_OPEN}\\s*(?:\`\`\`(?:json)?\\s*)?(?:\\{[\\s\\S]*)?$`, 'i');
 
 // Блок вариантов (режим выбора): после прозы, до сводки. Строки «1. …», «- …»;
 // платный вариант оканчивается на « | cost: <statId> <число>». Как и сводка, в
@@ -44,8 +50,9 @@ export function parseChoicesBlock(raw: string): RawChoice[] {
       cost = { statId: c[1], amount: Number(c[2]) };
       t = t.slice(0, c.index).trim();
     }
-    // Кавычки и звёздочки вокруг варианта — разметка, а не текст.
-    t = t.replace(/^["«]|["»]$/g, '').trim();
+    // Кавычки вокруг ВСЕГО варианта — разметка, а не текст. Снимаем только парой:
+    // у «Пойдём» — сказать тихо кавычки свои, и половина их терялась.
+    t = (/^"([^"]*)"$/.exec(t) || /^«([^«»]*)»$/.exec(t))?.[1].trim() ?? t;
     if (t) out.push(cost ? { text: t, cost } : { text: t });
   }
   return out;
@@ -74,7 +81,21 @@ export function stripStateBlock(raw: string): string {
 
 /** Без сводки и вариантов, но с метками иллюстраций — для показа в ленте. */
 function stripServiceBlocks(raw: string): string {
-  return raw.replace(STATE_RE, '').replace(CHOICES_RE, '').trim();
+  return raw.replace(STATE_RE, '').replace(STATE_CUT_RE, '').replace(CHOICES_RE, '').trim();
+}
+
+/**
+ * ТЕКСТ ИСТОРИИ из сырого ответа — для всего, что уходит модели: контекст, свёртка,
+ * главы, поиск по прошлому. Без сводки, вариантов, меток картинок И БЕЗ РАЗМЫШЛЕНИЯ:
+ * план из <thinking> хранится в истории вместе с ответом, и в памяти он становился
+ * «событием», хотя это лишь намерения модели.
+ */
+export function storyText(raw: string): string {
+  let t = stripThinkingBlocks(raw);
+  const open = /<think(?:ing)?>/i.exec(t);
+  // Тег забыли закрыть: пункты плана вон, сцена внутри него остаётся.
+  if (open) t = t.slice(0, open.index) + splitUnclosedPlan(t.slice(open.index + open[0].length)).prose;
+  return stripStateBlock(t);
 }
 
 export const ILLUSTRATION_RE = /<illustration>\s*([\s\S]*?)\s*<\/illustration>/gi;
@@ -309,10 +330,10 @@ export function parseRpResponse(
   }
 
   let worldState: WorldStateUpdate | undefined;
-  const m = STATE_RE.exec(body);
-  if (m) {
-    const parsed = safeParseState(m[1]);
-    if (parsed) worldState = parsed;
+  // Последняя разобравшаяся: добранная сводка стоит после битой.
+  for (const m of [...body.matchAll(STATE_RE)].reverse()) {
+    worldState = safeParseState(m[1]);
+    if (worldState) break;
   }
 
   let prose = dropPrefill(stripServiceBlocks(body), opts?.prefill);
@@ -321,12 +342,22 @@ export function parseRpResponse(
   return { prose, worldState, plan, choices: parseChoicesBlock(body) };
 }
 
+// Лишняя запятая перед скобкой — самая частая порча JSON у моделей. Чинить её
+// дешевле, чем добирать сводку отдельным запросом.
+function parseLoose(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return JSON.parse(text.replace(/,(\s*[}\]])/g, '$1'));
+  }
+}
+
 function safeParseState(text: string): WorldStateUpdate | undefined {
   const trimmed = text.trim();
   if (!trimmed) return undefined;
   let obj: unknown;
   try {
-    obj = JSON.parse(trimmed);
+    obj = parseLoose(trimmed);
   } catch {
     logEvent('warn', 'turn', 'Служебный блок состояния пришёл невалидным JSON — сводка мира за этот ход не применена');
     return undefined;

@@ -51,6 +51,7 @@ npm run dev        # откроется http://localhost:5173
 npm run build      # продакшн-сборка в dist/
 npm run preview    # предпросмотр собранного
 npm run lint       # проверка типов (tsc --noEmit)
+npm test           # автотесты ядра (vitest)
 ```
 
 ### Вариант B. Лаунчер — как отдельное приложение (рекомендуется для игры)
@@ -591,7 +592,7 @@ src/
 │   ├── gameEngine     превращение ответа ИИ в биты сцены
 │   ├── gameMaster / gmScan — состояние мира и его обновление
 │   ├── memoryEngine / vectorEngine / vectorWorker — память и векторизация
-│   ├── lorebookEngine — скан ключей по границам слов
+│   ├── lorebookEngine — скан ключей: целые слова с русскими окончаниями, /регэксп/
 │   ├── macros         {{user}}, {{char}}, {{stat:Имя}}, {{roll:d20}}… + свои макросы проекта
 │   ├── assetSelector  выбор ассетов (main/custom/local)
 │   ├── imagePrompt / imageProvider — генерация изображений в игре

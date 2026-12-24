@@ -4,7 +4,7 @@ import { IMAGE_ASPECT_RATIOS, defaultNaiConfig } from '../shared/types';
 import { uid } from '../shared/utils';
 import { expandMacros } from './macros';
 import { describePerson, nameHit, personsInText, resolvePerson, type Person } from './characterRegistry';
-import { stripStateBlock, stripThinkingBlocks } from './rpResponse';
+import { storyText, stripStateBlock, stripThinkingBlocks } from './rpResponse';
 import { studioCompletion } from './studioConnection';
 import { withPreset } from './presetPassThrough';
 import { imageGenFor } from './imageConnection';
@@ -245,7 +245,7 @@ function lastMessages(state: RuntimeState, c: TavernCtx, recent?: string): strin
   const sep = SEPARATORS[String(c.messages_separator || 'double_newline')] ?? '\n\n';
   return slice
     .map((m) => {
-      const text = stripThinkingBlocks(stripStateBlock(m.content));
+      const text = storyText(m.content);
       return m.role === 'user'
         ? `${c.user_prefix || ''}${text}${c.user_suffix || ''}`
         : `${c.char_prefix || ''}${text}${c.char_suffix || ''}`;

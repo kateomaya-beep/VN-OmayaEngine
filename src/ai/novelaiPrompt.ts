@@ -121,8 +121,6 @@ export function appearanceTagsOf(nai: NaiImageConfig, person: Person | null | un
   return '';
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').replace(/[,\s]+$/, '').trim();
-
 // ── Теги внешности в разделе персонажа ──────────────────────────────────────
 // Голое имя тега без веса NovelAI («1.2::black hair::», «{black hair}», «[x]»).
 const bareTag = (t: string) =>

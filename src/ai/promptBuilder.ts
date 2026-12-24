@@ -3,7 +3,7 @@ import { AUDIO_MOODS, DEFAULT_TURN_LENGTH, DEFAULT_BAN_WORDS, PHONE_BALANCE_STAT
 import { FORMAT_REMINDER } from './directorPrompt';
 import { type DynamicSource } from './promptPreset';
 import { RP_STATE_OPEN, RP_STATE_CLOSE, RP_STATE_BLOCK_KEY } from './rpPreset';
-import { repairChunkBreaks, stripStateBlock, stripThinkingBlocks } from './rpResponse';
+import { repairChunkBreaks, storyText, stripThinkingBlocks } from './rpResponse';
 import { illustrationDirective, narratorMarksDue } from './illustrations';
 import { applyRegexRules } from './regexRules';
 import { getPresetSettings, presetForMode, settingsForMode } from './presetSettings';
@@ -224,7 +224,6 @@ function whoIsWhoBlock(
   // строка за другой, ровно как раньше.
   split?: { live: string[] }
 ): string {
-  const turnNow = state.turnCount;
   const roleLabel: Record<string, string> = {
     protagonist: "PLAYER'S HERO",
     love_interest: 'love interest',
@@ -307,7 +306,6 @@ function whoIsWhoBlock(
   const seen = new Set<string>();
 
   // 1) Персонажи проекта — с карточкой. В фокусе карточка полная (см. focusCharacters).
-  const hero = project.characters.find((c) => c.role === 'protagonist' && !onScreenIds.includes(c.id));
   const focus = focusCharacters(project, state, onScreenIds, mode, recentText);
   // В режиме кэша полная анкета наверху — по РОЛИ, а не по упоминаниям: иначе она
   // прыгала бы между полной и короткой каждый ход и рушила начало запроса. Тот,
@@ -636,7 +634,7 @@ export function selectMemory(project: Project, state: RuntimeState, playerMove: 
   // --- Меморибук ---
   const depth = Math.max(1, project.memoryConfig.memorybookScanDepth ?? 6);
   const scanText = [
-    ...state.history.slice(-depth).map((h) => (h.role === 'assistant' ? stripStateBlock(String(h.content)) : String(h.content))),
+    ...state.history.slice(-depth).map((h) => (h.role === 'assistant' ? storyText(String(h.content)) : String(h.content))),
     playerMove,
   ].join('\n');
   const pick = pickMemorybook(m, scanText, budgets.memorybook, new Set(recent.map((c) => c.id)));
@@ -709,7 +707,7 @@ async function buildMemoryPlan(
   // Поиск по прошлому: дословные отрывки свёрнутых ходов, похожие на текущую сцену.
   if (!skipVector) {
     const lastStory = [...state.history].reverse().find((h) => h.role === 'assistant');
-    const query = `${playerMove}\n${lastStory ? stripStateBlock(String(lastStory.content)).slice(-800) : ''}`;
+    const query = `${playerMove}\n${lastStory ? storyText(String(lastStory.content)).slice(-800) : ''}`;
     // Страховка: поиск по прошлому — дополнение, и держать из-за него ход нельзя.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const hits = await Promise.race([
@@ -812,7 +810,7 @@ function elapsedPhrase(startDate?: string, nowDate?: string): string {
   return bits.join(' ');
 }
 
-function gameMasterBlock(state: RuntimeState, turnNow = 0): string {
+function gameMasterBlock(state: RuntimeState): string {
   const gm = state.gm;
   const parts: string[] = [];
   // Часы сюда больше не дублируются — только протяжённость истории, которую больше
@@ -1154,14 +1152,19 @@ export async function buildRequest(
   const liveBlocks: string[] = [];
   const volatileMoved: string[] = [];
 
-  const recentText =
-    state.history
-      .slice(-cfg.maxContextMessages)
-      .map((m) => m.content)
-      .join('\n') +
-    '\n' +
-    playerMove;
-  const lore = matchLorebook(project.lorebook, recentText);
+  // Кто сейчас в игре — по тексту ВМЕСТЕ со сводкой хода: в ней модель перечисляет
+  // участников, даже если в прозе они только «он» и «она». План размышления — нет:
+  // там бывают те, кого в сцене и близко не было.
+  const recent = state.history.slice(-cfg.maxContextMessages);
+  const recentText = [...recent.map((m) => stripThinkingBlocks(m.content)), playerMove].join('\n');
+  // Лорбук — только по тому, что видел игрок, и по текущему месту. По сырому ответу
+  // записи срабатывали на план модели и на служебные ключи JSON.
+  const loreText = [
+    ...recent.map((m) => (m.role === 'assistant' ? condenseAssistantTurn(m.content, project, state) ?? storyText(m.content) : m.content)),
+    playerMove,
+    state.gm.clock.location || '',
+  ].join('\n');
+  const lore = matchLorebook(project.lorebook, loreText);
   const lorebookText = lore.length
     ? lore.map((e) => `[${e.title}] ${expandMacros(e.content, ctx)}`).join('\n')
     : '(no active entries)';
@@ -1217,7 +1220,7 @@ export async function buildRequest(
       liveRecalled = plan.recalled;
       return plan.memorybookStable;
     },
-    gamemaster: () => gameMasterBlock(state, state.turnCount),
+    gamemaster: () => gameMasterBlock(state),
     // История вставляется как СООБЩЕНИЯ, а не текст: обработчик выше перехватывает
     // этот блок раньше и запоминает позицию. Заглушка нужна лишь для полноты типа.
     history: () => '',
@@ -1508,7 +1511,7 @@ export async function buildRequest(
                 // пресета) модели второй раз ни к чему — в Таверне оно тоже не едет.
                 // Сохранённые «лесенкой» ответы модели не показываем такими —
                 // иначе она начнёт подражать рваному тексту.
-                stripThinkingBlocks(stripStateBlock(repairChunkBreaks(m.content)))
+                storyText(repairChunkBreaks(m.content))
               : condenseAssistantTurn(m.content, project, state) ?? m.content,
             'ai',
             histSlice.length - i
@@ -1970,23 +1973,5 @@ export async function estimateContextBreakdown(
     return { total: req.estimatedTokens ?? 0, parts: req.breakdown ?? [], exact: !!req.exactTokens, factor: req.gatewayFactor ?? 1 };
   } catch {
     return null;
-  }
-}
-
-// Живой счётчик токенов/контекста (см. CR v2 §J) — считает по РЕАЛЬНО собранному
-// промпту (без векторного подсоса, чтобы не гонять эмбеддинги ради индикатора).
-export async function estimateContextTokens(
-  project: Project,
-  state: RuntimeState,
-  playerMove: string
-): Promise<number> {
-  try {
-    const req = await buildRequest(project, state, playerMove || '(next turn)', {
-      skipVector: true,
-      preview: true,
-    });
-    return req.estimatedTokens ?? 0;
-  } catch {
-    return 0;
   }
 }

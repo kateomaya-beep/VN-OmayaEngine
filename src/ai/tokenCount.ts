@@ -99,18 +99,13 @@ function put(key: string, n: number) {
 
 // --- подписка ----------------------------------------------------------------
 
-let version = 0;
 const listeners = new Set<() => void>();
 function bump() {
-  version++;
   for (const l of listeners) l();
 }
 export function onTokenCountsChanged(cb: () => void): () => void {
   listeners.add(cb);
   return () => listeners.delete(cb);
-}
-export function tokenCountsVersion(): number {
-  return version;
 }
 
 // --- воркер ------------------------------------------------------------------

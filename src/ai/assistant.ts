@@ -19,7 +19,7 @@ import type { ChapterScope } from './chapterJobs';
 import { emptyRelationship } from '../shared/types';
 import { uid } from '../shared/utils';
 import { logEvent } from '../shared/logStore';
-import { stripStateBlock } from './rpResponse';
+import { storyText } from './rpResponse';
 import type { UserProfile } from './presetSettings';
 
 // АССИСТЕНТ-СОАВТОР: чат, который видит проект и умеет его править.
@@ -245,7 +245,7 @@ export function playthroughDigest(project: Project, state: RuntimeState): string
       `== RECENT TURNS (${tail.length}) ==\n` +
         tail
           .map((m) => {
-            const body = stripStateBlock(String(m.content)).replace(/^\s*\[[A-Z ]+\]\s*/, '');
+            const body = storyText(String(m.content)).replace(/^\s*\[[A-Z ]+\]\s*/, '');
             return `[${m.role === 'user' ? 'player' : 'story'}] ${truncate(body, RECENT_CHARS)}`;
           })
           .filter((l) => l.split('] ')[1])

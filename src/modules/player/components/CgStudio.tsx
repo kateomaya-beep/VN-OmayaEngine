@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, AssetImage } from '../../../shared/ui';
 import { useLang } from '../../../shared/i18n';
 import { usePlayerStore } from '../playerStore';
@@ -7,8 +7,7 @@ import { renderImage, resolveCast, type RefReport } from '../../../ai/imageCast'
 import { resolvePerson, type Person } from '../../../ai/characterRegistry';
 import { StylePresetBar } from './StylePresetBar';
 import { scenePeople, DEFAULT_ILLUSTRATE } from '../../../ai/illustrations';
-import { stripStateBlock } from '../../../ai/rpResponse';
-import { ImageConnectionField } from '../../shared/ImageConnectionField';
+import { storyText } from '../../../ai/rpResponse';
 import { imageGenFor, useImageConnection } from '../../../ai/imageConnection';
 import { getAssetBlob, putAsset, deleteAsset } from '../../../storage/db';
 import { uploadAsset } from '../../../storage/assetOps';
@@ -70,9 +69,8 @@ export function CgStudio({ open, onClose }: { open: boolean; onClose: () => void
   // Состав кадра: null — авто (решает воркер по тексту сцены), массив — ручной выбор.
   const [castOverride, setCastOverride] = useState<string[] | null>(null);
   // Общее подключение к image-API: подписка, чтобы студия видела правки из окна
-  // «Подключение к ИИ», и снимок «открыт ли раздел подключения» на момент открытия.
+  // «Подключение к ИИ».
   useImageConnection((x) => x.conn);
-  const connOpenAtStart = useMemo(() => open && !imageGenFor(project).model, [open]);
   const [lastCast, setLastCast] = useState<string[] | null>(null); // кто попал в прошлый кадр
   // По сцене (воркер сам собирает промпт) или ручной режим — чат с ассистентом.
   const [mode, setMode] = useState<'scene' | 'chat'>('scene');
@@ -203,7 +201,7 @@ export function CgStudio({ open, onClose }: { open: boolean; onClose: () => void
     try {
       const { prompt: p, aspectRatio: workerAspect, cast, blockOutput } = await composeCgPrompt(project, state, ig.systemPrompt, {
         onlyCharacterIds: castOverride ?? undefined,
-        ...(rp ? { people, recent: lastStory ? stripStateBlock(lastStory.content) : undefined } : {}),
+        ...(rp ? { people, recent: lastStory ? storyText(lastStory.content) : undefined } : {}),
       });
       if (controller.signal.aborted) return;
       // Вывод внешнего блока — его «прошлый вывод» в следующий раз (одежда, раны, позы).
