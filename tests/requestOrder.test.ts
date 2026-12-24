@@ -311,7 +311,7 @@ it('серая мораль: правило, шаг плана и напомин
   patch({ activeRpPreset: '', altRpPresets: [] });
 });
 
-it('лёгкий режим выключен по умолчанию и меняется местами с серой моралью', async () => {
+it('режим романтики выключен по умолчанию и меняется местами с серой моралью', async () => {
   const g = game();
   const fresh = defaultOpenWorldPreset().blocks;
   const by = (bs: typeof fresh, k: string) => bs.find((b) => b.builtinKey === k)!;
@@ -322,7 +322,7 @@ it('лёгкий режим выключен по умолчанию и меня
   expect([by(none, 'rp_ow_light').enabled, by(none, 'rp_ow_grey').enabled]).toEqual([false, false]);
   useOpenWorld((b) => ({ ...b, enabled: by(light, b.builtinKey!).enabled }));
   const req = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
-  for (const s of ['MODE: LIGHT ROMANCE is ON', '. SPARK:', 'a light, warm scene']) expect(req).toContain(s);
+  for (const s of ['MODE: REALISTIC ROMANCE is ON', '. US:', 'believable steps between two']) expect(req).toContain(s);
   for (const s of ['MODE: GREY MORALITY — ON', '. EDGE:', 'villains stay dangerous']) expect(req).not.toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });

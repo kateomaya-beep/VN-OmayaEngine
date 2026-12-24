@@ -799,7 +799,15 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
   },
   {
     keys: ['rp_ow_light'],
-    text: 'SIMULATE: a light, warm scene with romance in small things and people with characters of their own. AVOID: drama, villains, sugar, steering toward sex.',
+    text: 'SIMULATE: believable steps between two whole people, shared plans, dates and habits, friction and warmth. AVOID: love at once, a perfect partner, drama for stakes.',
+  },
+  {
+    keys: ['rp_ow_chill'],
+    text: 'SIMULATE: what the player came for, right now, easy and playful, at their pace. AVOID: obstacles, heavy talks, new problems.',
+  },
+  {
+    keys: ['rp_ow_romance'],
+    text: 'Feelings need a concrete reason from the story and this character. AVOID: «ты не такая, как все», «только ты меня поняла» and the like.',
   },
   {
     keys: ['rp_ow_npc'],
