@@ -946,8 +946,13 @@ function openAiMessages(req: CompletionRequest, target: string): { messages: { r
     ...sanitizeMessages(req.messages).map((m) => ({ role: m.role, content: m.content })),
   ];
   const route = req.prefill?.trim() ? prefillRouteOf(target) : 'off';
-  if (route === 'text' && !isEngineTag(req.prefill)) {
-    const ask = `Begin your reply with exactly this text, then continue from it without any comment:\n${req.prefill}`;
+  // Открыть <thinking> за такую модель нельзя — просим начать с него последней строкой
+  // запроса: сказанное раньше, среди прочих указаний, она пропускает.
+  const opensPlan = /^\s*<thinking>\s*$/.test(req.prefill ?? '');
+  if (route === 'text' && (opensPlan || !isEngineTag(req.prefill))) {
+    const ask = opensPlan
+      ? 'The very first characters of your reply are <thinking>. Write the steps listed above there, close </thinking>, then give the answer.'
+      : `Begin your reply with exactly this text, then continue from it without any comment:\n${req.prefill}`;
     const last = messages[messages.length - 1];
     if (last?.role === 'user') last.content = `${last.content}\n\n${ask}`;
     else messages.push({ role: 'user', content: ask });
@@ -1043,6 +1048,22 @@ export function modelIsVerboseThinker(model?: string): boolean {
   const base = (conn.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, '');
   const name = model || conn.model || '';
   return name ? alwaysThinks(targetKey(base, name)) && !GEMINI3_RE.test(name) : false;
+}
+
+/** Думает ли модель сама, что бы ни было выбрано для плана, — для запаса токенов. */
+export function modelThinksNatively(): boolean {
+  const t = connTarget(getConnection());
+  return alwaysThinks(t) && !thinkOffOk.has(t);
+}
+
+/**
+ * План, который автор поставил блоком в пресет, пишется в тегах и у моделей, думающих
+ * всегда: только выписанный план виден и точно выполнен. Исключения — правило в
+ * «Контроле модели» и GLM/Kimi: они расписывали бы его вдобавок к своему минутами.
+ */
+export function planGoesNative(fromBlock: boolean): boolean {
+  if (fromBlock && !ruleFor(connTarget(getConnection()), 'plan') && !modelIsVerboseThinker()) return false;
+  return modelAlwaysThinks();
 }
 
 export function modelAlwaysThinks(model?: string): boolean {

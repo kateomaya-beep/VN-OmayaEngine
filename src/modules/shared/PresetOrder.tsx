@@ -8,9 +8,10 @@ import type { PresetSettings } from '../../ai/presetSettings';
 import type { PromptBlock, PromptPreset } from '../../ai/promptPreset';
 import type { EngineDirective } from '../../ai/requestTrace';
 import { useRequestTrace } from '../../ai/requestTrace';
-import { DYN_LABEL, missingDynamics, moveInFlow, placeBlocks } from '../../ai/presetLayout';
+import { DYN_LABEL, isPlanBlock, missingDynamics, planBlockOf, moveInFlow, placeBlocks } from '../../ai/presetLayout';
 import { cachePromptOn } from '../../ai/connection';
 import { prefillRoute } from '../../ai/providers';
+import { blockChecks } from '../../ai/thinkingPlan';
 import { usePlayerStore } from '../player/playerStore';
 
 // ВЕСЬ ЗАПРОС ОДНИМ СПИСКОМ, в том порядке, в каком его прочтёт модель. Рядом с
@@ -138,6 +139,8 @@ export function PresetOrder({
     else next.add(key);
     patch({ engineOff: next.size ? [...next] : undefined });
   };
+  const planBlock = planBlockOf(blocks);
+  const planOn = planBlock ? planBlock.enabled && !!planBlock.content.trim() : !!cfg.guidedThinking && !alien;
   const patchBlock = (id: string, p: Partial<PromptBlock>) => onBlocks(blocks.map((b) => (b.id === id ? { ...b, ...p } : b)));
   const dropOn = (toId: string) => {
     if (!dragId || dragId === toId) return;
@@ -154,7 +157,10 @@ export function PresetOrder({
   const blockRow = (b: PromptBlock) => {
     if (hideOff && !b.enabled) return null;
     const history = b.dynamic === 'history';
-    const inDepth = b.injectDepth !== undefined;
+    const plan = isPlanBlock(b);
+    const checks = plan ? blockChecks(blocks) : [];
+    // Место этих блоков от порядка списка не зависит — стрелок у них нет.
+    const inDepth = b.injectDepth !== undefined || plan;
     const place = places.get(b.id);
     return (
       <div
@@ -176,7 +182,7 @@ export function PresetOrder({
             <>
               {b.dynamic && !history && <span className="text-[11px] text-gray-500">заполняет движок</span>}
               {place === 'live' && <span className="text-[11px] text-amber-300">перенёс кэш</span>}
-              {!history && <RoleSelect label={b.name} value={b.role || 'system'} onChange={(role) => patchBlock(b.id, { role })} />}
+              {!history && !plan && <RoleSelect label={b.name} value={b.role || 'system'} onChange={(role) => patchBlock(b.id, { role })} />}
             </>
           }
           controls={
@@ -196,12 +202,21 @@ export function PresetOrder({
             <>
               <div className="flex items-center gap-2 flex-wrap text-xs text-gray-400">
                 <input className="input !py-1 text-sm flex-1 min-w-[10rem]" aria-label="Название блока" value={b.name} onChange={(e) => patchBlock(b.id, { name: e.target.value })} />
-                <DepthSelect label={b.name} flow="по порядку списка" value={b.injectDepth} onChange={(injectDepth) => patchBlock(b.id, { injectDepth })} />
+                {!plan && <DepthSelect label={b.name} flow="по порядку списка" value={b.injectDepth} onChange={(injectDepth) => patchBlock(b.id, { injectDepth })} />}
               </div>
               {b.dynamic ? (
                 <p className="text-xs text-gray-400">Текст собирает движок из вашей истории. Увидеть его целиком можно в «Что уходит модели».</p>
               ) : (
                 <textarea className="input h-40 text-sm font-mono" aria-label={`Текст: ${b.name}`} value={b.content} onChange={(e) => patchBlock(b.id, { content: e.target.value })} />
+              )}
+              {plan && (
+                <div className="text-xs text-gray-400 space-y-1 nf-plan-help">
+                  <p>Модель пишет эти шаги в начале ответа, внутри &lt;thinking&gt;, и только потом сцену. В ленте план не виден: прочитать его можно в «Что уходит модели» → «Последний отправленный».</p>
+                  <p>
+                    На место <code>{'{{checks}}'}</code> встают строки «CHECK: …» из включённых блоков. Сейчас их {checks.length}
+                    {checks.length ? `: ${checks.map((c) => c.split(':')[0]).join(', ')}.` : '.'} Такую строку можно добавить в любой блок.
+                  </p>
+                </div>
               )}
               {blockExtras(b)}
             </>
@@ -373,8 +388,9 @@ export function PresetOrder({
             </div>
           </Row>
         )}
-        <Row name={cfg.guidedThinking && !alien ? 'План размышления и формат ответа' : 'Формат ответа'} tag={<span className="text-[11px] text-gray-500">всегда</span>}>
-          <p className="text-xs text-gray-400">Без этого движок не разберёт ответ: какой формат нужен и где оставить сводку для Game Master. План размышления включается ниже, в «Параметрах хода».</p>
+        {rows('plan')}
+        <Row name={planOn && !planBlock ? 'План размышления и формат ответа' : 'Формат ответа'} tag={<span className="text-[11px] text-gray-500">всегда</span>}>
+          <p className="text-xs text-gray-400">Без этого движок не разберёт ответ: какой формат нужен и где оставить сводку для Game Master.{!planBlock && ' План размышления включается ниже, в «Параметрах хода».'}</p>
         </Row>
       </Zone>
 
@@ -388,7 +404,7 @@ export function PresetOrder({
             Изменить для этой модели
           </button>
         </p>
-        {!!cfg.prefill && cfg.guidedThinking && !/<think/i.test(cfg.prefill) && <p className="text-xs text-amber-300 mt-1">Включён и план размышления. Чтобы работали оба, закончите префилл строкой &lt;thinking&gt;. Иначе план уйдёт чек-листом, без тегов.</p>}
+        {!!cfg.prefill && planOn && !/<think/i.test(cfg.prefill) && <p className="text-xs text-amber-300 mt-1">Включён и план размышления. Чтобы работали оба, закончите префилл строкой &lt;thinking&gt;. Иначе план уйдёт чек-листом, без тегов.</p>}
         {isRp && !!cfg.prefill && (
           <label className="flex items-start gap-2 mt-2 text-sm cursor-pointer">
             <input type="checkbox" className="mt-1" checked={cfg.hidePrefill} onChange={(e) => patch({ hidePrefill: e.target.checked })} />

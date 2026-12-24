@@ -2,7 +2,7 @@ import { parsePresetJson, type PromptPreset } from './promptPreset';
 import { normalizeRegexRules, type RegexRule } from './regexRules';
 import { ensureEngineBlocks } from './engineBlocks';
 import { insertMissingByOrder } from './storyModules';
-import { openWorldBlocks } from './openWorldPreset';
+import { defaultOpenWorldPreset, isOpenWorldV1, isUntouchedV1, openWorldBlocks, OPEN_WORLD_PRESET_NAME } from './openWorldPreset';
 
 // АЛЬТЕРНАТИВНЫЕ ПРЕСЕТЫ (РП и новелла). Наш пресет остаётся стандартным; рядом можно держать
 // чужие — импортированные из SillyTavern (например, Dr. D) — и переключаться между
@@ -54,9 +54,10 @@ export function normalizeAltPresets(raw: unknown): AltRpPreset[] {
     const mode = r.mode === 'vn' ? 'vn' : 'rp';
     const source = r.source === 'drd' ? 'drd' : r.source === 'omaya' ? 'omaya' : 'sillytavern';
     const copyOf: CopyBase | undefined = COPY_BASES.includes(r.copyOf) ? r.copyOf : undefined;
+    const keptV1 = source === 'omaya' && !copyOf && isOpenWorldV1(preset) && !isUntouchedV1(preset) && r.name === OPEN_WORLD_PRESET_NAME;
     out.push({
       id: r.id,
-      name: typeof r.name === 'string' && r.name.trim() ? r.name : preset.name,
+      name: keptV1 ? `${OPEN_WORLD_PRESET_NAME}, прежний` : typeof r.name === 'string' && r.name.trim() ? r.name : preset.name,
       source,
       mode,
       // Наш встроенный вариант — пресет движка, не чужой: недостающие встроенные
@@ -67,7 +68,11 @@ export function normalizeAltPresets(raw: unknown): AltRpPreset[] {
         source === 'omaya'
           ? (() => {
               const { foreign: _f, ...own } = preset;
-              return copyOf && copyOf !== 'omaya' ? own : insertMissingByOrder(own, openWorldBlocks());
+              if (copyOf && copyOf !== 'omaya') return own;
+              // Первая версия: нетронутая обновляется сама, с правками — остаётся
+              // как есть (её блоки с новыми несовместимы), новую добавляют рядом.
+              if (isOpenWorldV1(own)) return !copyOf && isUntouchedV1(own) ? { ...defaultOpenWorldPreset(), id: own.id, name: own.name } : own;
+              return insertMissingByOrder(own, openWorldBlocks());
             })()
           : ensureEngineBlocks({ ...preset, foreign: 'sillytavern' }, mode),
       regexRules: normalizeRegexRules(r.regexRules),

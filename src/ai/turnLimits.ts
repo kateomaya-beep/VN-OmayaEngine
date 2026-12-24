@@ -1,7 +1,7 @@
 import type { NarrativeMode } from '../shared/types';
 import { DEFAULT_TURN_LENGTH } from '../shared/types';
 import { activeAltPreset, settingsForMode, type PresetSettings } from './presetSettings';
-import { modelAlwaysThinks } from './providers';
+import { modelThinksNatively } from './providers';
 
 // ПОТОЛОК ОТВЕТА (max_tokens). В него входит не только проза: родное размышление
 // модели (у Gemini 3, GLM, Kimi его не выключить совсем), наш план размышления в
@@ -20,7 +20,7 @@ export function turnMaxTokens(
   // служебная сводка/JSON-обвязка хода.
   const perWord = ps.narrativeLanguage === 'en' ? 1.8 : 3;
   const sentEffort = ps.reasoningEffort;
-  const nativeThinks = sentEffort !== 'none' || modelAlwaysThinks();
+  const nativeThinks = sentEffort !== 'none' || modelThinksNatively();
   const auto = Math.min(
     16000,
     Math.max(2000, Math.round(tl.max * perWord) + 900 + (ps.guidedThinking ? 1500 : 0) + (nativeThinks ? 3000 : 0))

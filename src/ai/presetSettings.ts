@@ -1,3 +1,4 @@
+import { planBlockOf } from './presetLayout';
 import { isEngineDirective, type EngineDirective } from './requestTrace';
 import { create } from 'zustand';
 import { defaultPreset, normalizePreset, type PromptPreset } from './promptPreset';
@@ -466,6 +467,14 @@ export function activeAltPreset(s: PresetSettings, mode: NarrativeMode): AltRpPr
 // два плана подряд модель только путают. Сохранённые настройки не меняются —
 // вернулись на стандартный пресет, и всё как было.
 export function settingsForMode(s: PresetSettings, mode: NarrativeMode): PresetSettings {
+  const out = sampledForMode(s, mode);
+  const plan = planBlockOf(presetForMode(s, mode).blocks);
+  if (!plan) return out;
+  const on = plan.enabled && !!plan.content.trim();
+  return { ...out, guidedThinking: on, thinkingPlan: on ? plan.content : undefined };
+}
+
+function sampledForMode(s: PresetSettings, mode: NarrativeMode): PresetSettings {
   const alt = activeAltPreset(s, mode);
   // Свой встроенный (не импортированный) пресет — обычный пресет движка: своей
   // выборки и регулярок у него нет, управляемое размышление работает.

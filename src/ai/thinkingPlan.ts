@@ -22,6 +22,29 @@ export interface PlanInput {
   choices?: number;
 }
 
+// СТРОКИ CHECK. Любой блок, в том числе свой, может принести в план шаг: строка
+// «CHECK: …» в его тексте уходит не в правила, а в план. Собирать шаги по ключам
+// умеет только встроенные блоки — свой блок автора план раньше просто не видел.
+const CHECK_RE = /^[ \t]*CHECK:[ \t]*(.+)$/gm;
+
+export const withoutChecks = (content: string) => content.replace(CHECK_RE, '').replace(/\n{3,}/g, '\n\n').trim();
+
+export function blockChecks(blocks: PromptBlock[]): string[] {
+  return blocks.filter((b) => b.enabled && !b.dynamic).flatMap((b) => [...b.content.matchAll(CHECK_RE)].map((m) => m[1].trim()));
+}
+
+/** Свой план: {{checks}} → шаги включённых блоков, номера проставляются заново. */
+export function fillPlan(plan: string, blocks: PromptBlock[]): string {
+  if (!/\{\{\s*checks\s*\}\}/i.test(plan)) return plan;
+  let n = 0;
+  return plan
+    .replace(/^.*\{\{\s*checks\s*\}\}.*$/gim, () => blockChecks(blocks).map((c) => `0. ${c}`).join('\n'))
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => l.replace(/^\s*\d+\.\s*/, () => `${++n}. `))
+    .join('\n');
+}
+
 export function composeThinkingPlan(inp: PlanInput): string {
   const rp = inp.mode === 'rp';
   const hero = rp ? '{{user}}' : 'the hero';
@@ -66,6 +89,7 @@ export function composeThinkingPlan(inp: PlanInput): string {
       world.length ? 'lore / new face / arsenal if it serves' : '',
     ].filter(Boolean);
     add(story.length, `STORY: ${story.join('; ')}.`);
+    blockChecks(inp.blocks).forEach((c) => add(true, c));
     add(genreLine, `GENRE: fits ${genreLine}?`);
     add(true, rp
       ? `TURN: first beat (not a retelling of ${hero}'s move) → shift → stop at ${hero}'s move.`
@@ -106,6 +130,7 @@ export function composeThinkingPlan(inp: PlanInput): string {
   add(on.has('twists'), 'TWIST: the obvious continuation → the stronger, less expected one the story has earned.');
   add(on.has('pulse'), 'PULSE: the STORY PULSE roll → what kind of event it means, grown from what came before.');
   add(world.length, `WORLD: which ${world.join(' / ')} serves this reply, or "none".`);
+  blockChecks(inp.blocks).forEach((c) => add(true, c));
   add(genreLine, `GENRE: does the reply fit ${genreLine}; which of its techniques this time?`);
   add(true, rp
     ? `TURN: first beat (not a retelling of ${hero}'s move), the shift, where it stops (at ${hero}'s move).`

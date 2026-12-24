@@ -7,9 +7,9 @@ import { repairChunkBreaks, storyText, stripThinkingBlocks } from './rpResponse'
 import { illustrationDirective, narratorMarksDue } from './illustrations';
 import { applyRegexRules } from './regexRules';
 import { getPresetSettings, presetForMode, settingsForMode } from './presetSettings';
-import { modelAlwaysThinks, modelIsVerboseThinker, prefillRoute } from './providers';
+import { planGoesNative, modelIsVerboseThinker, prefillRoute } from './providers';
 import type { EngineDirective, EngineNote, RequestTrace, TraceSegment, TraceZone } from './requestTrace';
-import { composeThinkingPlan, planSteps } from './thinkingPlan';
+import { composeThinkingPlan, fillPlan, planSteps, withoutChecks } from './thinkingPlan';
 import { choiceModeDirective, choiceModeOf } from './choiceMode';
 import { matchLorebook } from './lorebookEngine';
 import { logEvent } from '../shared/logStore';
@@ -27,7 +27,7 @@ import { activeTokenizer, prefetchTokens } from './tokenCount';
 import { effectiveContextBudget, gatewayFix } from './gatewayLimit';
 import { turnMaxTokens } from './turnLimits';
 import { cachePromptOn, getConnection } from './connection';
-import { DYN_LABEL, isLiveDynamic, missingDynamics, placeBlocks, requiredDynamics } from './presetLayout';
+import { DYN_LABEL, isLiveDynamic, missingDynamics, placeBlocks, planBlockOf, requiredDynamics } from './presetLayout';
 
 // Служебные токены роли вокруг каждого сообщения (Gemini, OpenAI — около 4).
 const MSG_OVERHEAD = 4;
@@ -1273,6 +1273,8 @@ export async function buildRequest(
       if (block.dynamic) disabledDynamics.add(block.dynamic);
       continue;
     }
+    // План размышления уходит в самый конец, вместе с форматом ответа.
+    if (places.get(block.id) === 'plan') continue;
     // История переписки — не текст, а МЕСТО в ленте сообщений. Запоминаем, сколько
     // блоков пресета оказалось выше неё: всё, что после, уйдёт ПОСЛЕ живой истории
     // и будет прочитано моделью как более свежее.
@@ -1287,7 +1289,7 @@ export async function buildRequest(
       text = gen ? await gen() : '';
       renderedDynamics.add(block.dynamic);
     } else {
-      text = expandMacros(block.content, ctx);
+      text = expandMacros(withoutChecks(block.content), ctx);
     }
     if (!text.trim()) continue;
     count(block.dynamic ? DYN_LABEL[block.dynamic] : 'Правила пресета', text);
@@ -1877,7 +1879,8 @@ export async function buildRequest(
   // модели тупят, а Gemini с Claude резвые» — у тех двоих думалка отключается.
   // Родное размышление теперь видно в ленте по мере набора, так что смысл
   // управляемого плана (видеть, что модель планирует) там и так закрыт.
-  const alwaysThinks = modelAlwaysThinks();
+  const planBlock = planBlockOf(preset.blocks);
+  const alwaysThinks = planGoesNative(!!planBlock);
   // СВОЙ ПРЕФИЛЛ ВАЖНЕЕ НАШЕГО. План в тегах открывается префиллом «<thinking>», и
   // раньше он молча затирал префилл автора. Теперь свой уходит как написан, а
   // чек-лист модель проходит про себя. Хотите и то и другое — закончите свой
@@ -1899,7 +1902,7 @@ export async function buildRequest(
       fix: 'Вкладка «Контроль модели» → «План размышления» → «В тегах».',
     });
   }
-  if (!ps.guidedThinking && getPresetSettings().guidedThinking) {
+  if (!ps.guidedThinking && !planBlock && getPresetSettings().guidedThinking) {
     engineNotes.push({
       what: 'Управляемое размышление выключено',
       why: `У пресета «${preset.name}» своя цепочка размышления.`,
@@ -1913,7 +1916,7 @@ export async function buildRequest(
     // важнее любого дефолта и уходит как написан.
     const verbose = modelIsVerboseThinker();
     let plan =
-      ps.thinkingPlan?.trim() ||
+      expandMacros(fillPlan(ps.thinkingPlan?.trim() || '', preset.blocks), ctx) ||
       composeThinkingPlan({ mode: mode === 'rp' ? 'rp' : 'vn', profile: ps.modelProfile, blocks: preset.blocks, banWords: !!banWords, compact: verbose, choices: choiceMode?.count });
     if (!banWords) plan = plan.split('\n').filter((l) => !/^\s*\d+\.\s*BAN LIST/i.test(l)).join('\n');
 
@@ -1958,7 +1961,7 @@ export async function buildRequest(
           : 'Then close </thinking> and output the one JSON object, nothing after it.';
       tail.push(
         'План размышления и формат ответа',
-        `REASONING: start the reply with one <thinking></thinking> block, under ~${Math.max(60, planSteps(plan) * 10)} words. One short line per step, in order, in the story language. ` +
+        `REASONING: start the reply with one <thinking></thinking> block, under ~${Math.max(60, planSteps(plan) * (planBlock ? 18 : 10))} words. One short line per step, in order, in the story language. ` +
           'Checklist, not prose: no drafting or rehearsing the scene, no second pass. Clean step → "clean"/"ok"; otherwise name the fix.\n' +
           [plan, after, lengthReminder, formatReminder].filter(Boolean).join('\n')
       );

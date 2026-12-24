@@ -61,6 +61,14 @@ export interface SentRequest extends RequestTrace {
   sentNotes: EngineNote[];
   outcome: 'pending' | 'ok' | 'error';
   error?: string;
+  /** Что модель написала в <thinking>. '' — план просили, она его пропустила. */
+  plan?: string;
+}
+
+/** Записать план к последнему ходу: по нему видно, сработала ли думалка. */
+export function notePlan(plan: string): void {
+  const { last } = useRequestTrace.getState();
+  if (last) useRequestTrace.setState({ last: { ...last, plan } });
 }
 
 interface TraceStore {

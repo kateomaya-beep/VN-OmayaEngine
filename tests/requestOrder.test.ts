@@ -3,6 +3,7 @@ import { buildRequest } from '../src/ai/promptBuilder';
 import { previewTurn } from '../src/ai/gameEngine';
 import { importOwnPreset } from '../src/ai/presetTransfer';
 import { normalizeAltPresets } from '../src/ai/altPresets';
+import { defaultOpenWorldPreset, isOpenWorldV1, isUntouchedV1 } from '../src/ai/openWorldPreset';
 import { defaultRpPreset } from '../src/ai/rpPreset';
 import { moveInFlow, placeBlocks } from '../src/ai/presetLayout';
 import { usePresetSettings } from '../src/ai/presetSettings';
@@ -209,4 +210,61 @@ it('в РП не уходит список ассетов новеллы; нед
   patch({ rpPreset: { ...rp, blocks: rp.blocks.map((b) => (b.dynamic === 'state' ? { ...b, enabled: false } : b)) } });
   req = await buildRequest(g.project, g.state, 'х');
   expect(req.trace.notes.some((n) => n.what.startsWith('Добавлены блоки'))).toBe(false);
+});
+
+// ── План размышления блоком пресета ──
+const useOpenWorld = (edit: (b: any) => any = (b) => b) => {
+  const preset = defaultOpenWorldPreset();
+  preset.blocks = preset.blocks.map(edit);
+  patch({ altRpPresets: normalizeAltPresets([{ id: 'ow', name: 'OW', source: 'omaya', mode: 'rp', preset }]), activeRpPreset: 'ow' });
+};
+const endOf = (r: any) => r.messages.at(-1).content as string;
+
+it('план из пресета уходит в тегах даже думающей Gemini и собирает CHECK включённых блоков', async () => {
+  useConnection.getState().setConnection({ ...conn, model: 'gemini-4-neon' });
+  const g = game();
+  useOpenWorld();
+  let req = await buildRequest(g.project, g.state, 'х');
+  expect(req.prefill).toBe('<thinking>\n');
+  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*12\. CONFLICT:/);
+  expect(endOf(req)).not.toMatch(/\{\{/);
+  expect(req.system).not.toContain('CHECK:');
+  expect(req.system).not.toContain('KNOWLEDGE: each fact');
+  useOpenWorld((b) => (b.builtinKey === 'rp_ow_romance' ? { ...b, enabled: false } : b));
+  req = await buildRequest(g.project, g.state, 'х');
+  expect(endOf(req)).not.toContain('CLOSENESS');
+  expect(endOf(req)).toContain('11. CONFLICT:');
+  // Выключенный блок плана важнее общей настройки.
+  patch({ guidedThinking: true });
+  useOpenWorld((b) => (b.builtinKey === 'rp_thinking_plan' ? { ...b, enabled: false } : b));
+  req = await buildRequest(g.project, g.state, 'х');
+  expect(req.prefill).toBeUndefined();
+  expect(endOf(req)).not.toContain('CONFLICT');
+  patch({ activeRpPreset: '', altRpPresets: [] });
+});
+
+it('модель без префилла просят начать с <thinking> последней строкой запроса', async () => {
+  gateway(() => undefined);
+  useModelControl.getState().setRule(connTarget(conn), { prefill: 'text' });
+  await ask({ prefill: '<thinking>\n' });
+  expect(sent[0].messages.at(-1).role).toBe('user');
+  expect(sent[0].messages.at(-1).content).toMatch(/first characters of your reply are <thinking>[^\n]*$/);
+});
+
+it('CHECK своего блока попадает и в план, собранный движком', async () => {
+  const rp = defaultRpPreset();
+  patch({ guidedThinking: true, rpPreset: { ...rp, blocks: [block('мой', { content: 'Правило.\nCHECK: MINE: проверь' }), ...rp.blocks] } });
+  const g = game();
+  const req = await buildRequest(g.project, g.state, 'х');
+  expect(endOf(req)).toMatch(/\d+\. MINE: проверь/);
+  expect(req.system).toContain('Правило.');
+  expect(req.system).not.toContain('MINE');
+});
+
+it('правленая первая версия «Открытого мира» остаётся как была', () => {
+  const v1 = { id: 'p', name: 'Открытый мир (реал-лайф)', blocks: [block('core', { builtinKey: 'rp_ow_core', content: 'моя правка' })] };
+  expect(isOpenWorldV1(v1) && !isUntouchedV1(v1)).toBe(true);
+  const [back] = normalizeAltPresets([{ id: 'a', name: v1.name, source: 'omaya', mode: 'rp', preset: v1 }]);
+  expect(back.preset.blocks.map((b) => b.content)).toEqual(['моя правка']);
+  expect(back.name).toContain('прежний');
 });

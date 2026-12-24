@@ -1,3 +1,5 @@
+import { isPlanBlock } from './presetLayout';
+import { withoutChecks } from './thinkingPlan';
 import type { Project, RuntimeState } from '../shared/types';
 import { normalizeNarrativeMode } from '../shared/types';
 import { getPresetSettings, presetSlotFor, readPresetSlot } from './presetSettings';
@@ -46,11 +48,11 @@ export function presetPassThrough(project: Project, state?: RuntimeState | null,
       afterHistory = true;
       continue;
     }
-    if (b.dynamic || b.flagged) continue;
+    if (b.dynamic || b.flagged || isPlanBlock(b)) continue;
     // Макросы раскрываются и у пустых на вид блоков: {{setvar}} нужен блокам ниже.
     let text: string;
     try {
-      text = expandMacros(b.content, ctx).trim();
+      text = expandMacros(withoutChecks(b.content), ctx).trim();
     } catch {
       text = b.content.trim();
     }

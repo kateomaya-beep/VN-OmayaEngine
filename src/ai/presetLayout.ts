@@ -10,9 +10,17 @@ import type { DynamicSource, PromptBlock } from './promptPreset';
  * history — сама переписка;
  * below   — отдельным сообщением после истории, перед ходом;
  * live    — в «живой блок» перед ходом (режим кэша);
- * depth   — внутрь переписки, на глубину injectDepth.
+ * depth   — внутрь переписки, на глубину injectDepth;
+ * plan    — план размышления: в самый конец, к формату ответа.
  */
-export type BlockPlace = 'system' | 'before' | 'history' | 'below' | 'live' | 'depth';
+export type BlockPlace = 'system' | 'before' | 'history' | 'below' | 'live' | 'depth' | 'plan';
+
+// ПЛАН РАЗМЫШЛЕНИЯ — БЛОКОМ ПРЕСЕТА. Есть такой блок — он и решает, думает ли модель
+// по плану: включён — думает по его тексту, выключен — нет. Общая настройка
+// «Управляемое размышление» работает для пресетов без него.
+export const PLAN_BLOCK_KEY = 'rp_thinking_plan';
+export const isPlanBlock = (b: PromptBlock) => b.builtinKey === PLAN_BLOCK_KEY;
+export const planBlockOf = (blocks: PromptBlock[]) => blocks.find(isPlanBlock);
 
 // Динамические блоки, меняющиеся каждый ход: в режиме кэша им не место в начале.
 const LIVE_DYNAMICS = new Set<DynamicSource>(['lorebook', 'state', 'gamemaster', 'voice']);
@@ -32,7 +40,8 @@ export function placeBlocks(blocks: PromptBlock[], cacheMode: boolean): Map<stri
       if (b.enabled) below = true;
       continue;
     }
-    if (b.injectDepth !== undefined) out.set(b.id, 'depth');
+    if (isPlanBlock(b)) out.set(b.id, 'plan');
+    else if (b.injectDepth !== undefined) out.set(b.id, 'depth');
     else if (cacheMode && b.dynamic && isLiveDynamic(b.dynamic)) out.set(b.id, 'live');
     else if (cacheMode && !b.dynamic && !below && VOLATILE_MACRO.test(b.content)) out.set(b.id, 'live');
     else if (below) out.set(b.id, 'below');
@@ -53,7 +62,7 @@ export function moveInFlow(blocks: PromptBlock[], id: string, delta: -1 | 1): Pr
   const from = blocks.findIndex((b) => b.id === id);
   if (from < 0) return blocks;
   let to = from + delta;
-  while (blocks[to] && blocks[to].injectDepth !== undefined) to += delta;
+  while (blocks[to] && (blocks[to].injectDepth !== undefined || isPlanBlock(blocks[to]))) to += delta;
   if (!blocks[to]) return blocks;
   const next = [...blocks];
   const [moved] = next.splice(from, 1);

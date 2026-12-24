@@ -15,7 +15,8 @@ import { pushToast } from '../../shared/toast';
 import { importSillyTavernPreset, isSillyTavernPreset, loadDrD } from '../../ai/stPresetImport';
 import type { AltRpPreset } from '../../ai/altPresets';
 import { engineBlockContent } from '../../ai/engineBlocks';
-import { defaultOpenWorldPreset, openWorldBlockContent, OPEN_WORLD_PRESET_NAME } from '../../ai/openWorldPreset';
+import { PLAN_BLOCK_KEY, planBlockOf } from '../../ai/presetLayout';
+import { defaultOpenWorldPreset, isOpenWorldV1, openWorldBlockContent, OPEN_WORLD_PRESET_NAME } from '../../ai/openWorldPreset';
 import { defaultRpPreset, defaultRpBlockContent } from '../../ai/rpPreset';
 import { defaultLocalPreset, defaultLocalBlockContent } from '../../ai/localPreset';
 import {
@@ -495,7 +496,7 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
           <TurnLengthField cfg={cfg} patch={patch} />
           {/* Выборов в текстовом РП нет вовсе — настраивать их частоту незачем. */}
           {!isRp && <ChoiceFrequencyField cfg={cfg} patch={patch} />}
-          <GuidedThinkingField cfg={cfg} patch={patch} isRp={isRp} preset={preset} />
+          <GuidedThinkingField cfg={cfg} patch={patch} isRp={isRp} preset={preset} onPreset={savePreset} />
           <Field label="Язык повествования (язык текста истории, не интерфейса)">
             <div className="flex gap-2">
               {(['ru', 'en'] as const).map((lg) => (
@@ -813,7 +814,9 @@ function GuidedThinkingField({
   patch,
   isRp,
   preset,
+  onPreset,
 }: {
+  onPreset: (p: PromptPreset) => void;
   cfg: PresetSettings;
   patch: (p: Partial<PresetSettings>) => void;
   isRp: boolean;
@@ -831,6 +834,14 @@ function GuidedThinkingField({
     banWords: !!(cfg.banWords ?? DEFAULT_BAN_WORDS).trim(),
   });
   const custom = cfg.thinkingPlan !== undefined;
+  const planBlock = planBlockOf(preset.blocks);
+  if (planBlock)
+    return (
+      <div className="sm:col-span-2 rounded-lg border border-white/10 p-3">
+        <p className="font-medium text-sm">План размышления: {planBlock.enabled ? 'включён' : 'выключен'}</p>
+        <p className="text-xs text-gray-400 mt-1">В этом пресете он стоит блоком «{planBlock.name}», в разделе «После хода». Текст и галочка там.</p>
+      </div>
+    );
   return (
     <div className="sm:col-span-2 rounded-lg border border-white/10 p-3">
       <label className="flex items-center gap-2 cursor-pointer">
@@ -892,6 +903,17 @@ function GuidedThinkingField({
             disabled={!custom}
           >
             Вернуть план из тумблеров
+          </button>
+          <button
+            className="btn-ghost !px-3 !py-1 text-xs mt-2 ml-2 nf-plan-to-block"
+            onClick={() =>
+              onPreset({
+                ...preset,
+                blocks: [...preset.blocks, { id: uid('blk'), name: '🧠 План размышления', enabled: true, content: cfg.thinkingPlan ?? auto, builtinKey: PLAN_BLOCK_KEY }],
+              })
+            }
+          >
+            Сохранить план блоком в этом пресете
           </button>
         </>
       )}
@@ -1162,7 +1184,7 @@ function AltPresetCard({
   const mine = cfg.altRpPresets.filter((a) => a.mode === mode);
   // Копии не в счёт: копия Dr. D или стандартного — не повод прятать кнопку оригинала.
   const hasDrd = mine.some((a) => a.source === 'drd' && !a.copyOf);
-  const hasOw = mine.some((a) => a.source === 'omaya' && !a.copyOf);
+  const hasOw = mine.some((a) => a.source === 'omaya' && !a.copyOf && !isOpenWorldV1(a.preset));
   const addOpenWorld = () =>
     onAdd({
       id: `alt_${Date.now().toString(36)}`,
@@ -1205,7 +1227,7 @@ function AltPresetCard({
       </select>
       <div className="flex gap-2 flex-wrap mt-2">
         {isRp && !hasOw && (
-          <button className="btn-ghost !px-3 !py-1 text-xs" onClick={addOpenWorld} title="OmayaEngine с директивой о персонажах, лоре и сюжете — открытый мир в реальной жизни">
+          <button className="btn-ghost !px-3 !py-1 text-xs" onClick={addOpenWorld} title="Открытый мир в реальной жизни, со своим планом размышления">
             + Открытый мир (реал-лайф)
           </button>
         )}
@@ -1251,9 +1273,9 @@ function AltPresetCard({
       )}
       {alt?.source === 'omaya' && (!alt.copyOf || alt.copyOf === 'omaya') && (
         <p className="text-[11px] text-emerald-300/90 mt-1">
-          Наш пресет на основе OmayaEngine: вместо сюжетных модулей — директива о персонажах, лоре и сюжете, по одному
-          набору правил в тумблере (◆), с уклоном в открытый мир в реальной жизни. Всё остальное — как у стандартного:
-          длина хода, управляемое размышление (шаги берутся из тумблеров ◆), генерация, сводка для Game Master.
+          {isOpenWorldV1(alt.preset)
+            ? 'Прежняя версия с вашими правками. Новую можно добавить кнопкой «+ Открытый мир»: эта останется в списке.'
+            : 'Открытый мир в реальной жизни: короткие правила без навязанной драмы и свой план размышления. Шаги плана берутся из включённых блоков.'}
         </p>
       )}
       {alt && sm && alt.source !== 'omaya' && (

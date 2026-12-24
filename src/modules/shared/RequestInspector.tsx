@@ -70,6 +70,14 @@ export function RequestInspector() {
                 ))}
               </ol>
             )}
+            {last.plan !== undefined && (
+              <details className="mb-3 text-sm nf-plan-result">
+                <summary className={`cursor-pointer ${last.plan ? 'text-emerald-300' : 'text-amber-300'}`}>
+                  {last.plan ? 'Думалка сработала: модель написала план' : 'Думалка не сработала: модель пропустила план'}
+                </summary>
+                <p className="mt-2 text-xs whitespace-pre-wrap bg-black/30 rounded-lg p-2">{last.plan || 'Попробуйте включить стриминг и повторить ход. Если модель пропускает план постоянно, поставьте в «Контроле модели» план чек-листом.'}</p>
+              </details>
+            )}
             <RequestView segments={last.segments} notes={[...last.sentNotes, ...last.notes]} body={last.attempts[last.attempts.length - 1]?.body} />
           </>
         ) : (
@@ -277,7 +285,7 @@ function ModelControl() {
     {
       key: 'plan',
       label: 'План размышления',
-      now: !strict && learned.alwaysThinks ? 'чек-листом, модель проходит его про себя' : 'в тегах <thinking>',
+      now: !strict && learned.alwaysThinks ? 'блок «План размышления» в пресете пишется в тегах; общий план уходит чек-листом' : 'в тегах <thinking>',
       options: [['tags', 'В тегах <thinking>'], ['native', 'Чек-листом, без тегов']],
     },
   ];

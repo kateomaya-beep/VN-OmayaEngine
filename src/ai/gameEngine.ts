@@ -7,6 +7,7 @@ import { parseDate, addDays, diffDays, formatDate } from '../shared/gameDate';
 import { syncRegistry, findRegistryMatch, newRegistryId, normName, resolvePerson, nameHit } from './characterRegistry';
 import { findItemForAdd, findItemForRemove } from './inventory';
 import { buildRequest, condenseAssistantTurn, type BuiltRequest } from './promptBuilder';
+import { notePlan } from './requestTrace';
 import { runCompletion, modelTakesPrefill, previewRequest } from './providers';
 import { markMainUsage, takeLastUsage } from './tokenCalibration';
 import { getPresetSettings, presetForMode, settingsForMode, type PresetSettings } from './presetSettings';
@@ -977,6 +978,11 @@ async function runTurnOnce(
       }
     }
 
+    // План просили написать в тегах, а его нет: молча это выглядело бы как «думалка
+    // работает». Пишем и в журнал, и в «Последний отправленный».
+    const planAsked = req.messages.some((m) => m.content.includes('start the reply with one <thinking>'));
+    if (rp.plan || planAsked) notePlan(rp.plan);
+    if (planAsked && !rp.plan) logEvent('warn', 'think', 'Модель пропустила план размышления и сразу написала сцену');
     if (rp.plan) logEvent('info', 'think', `План хода ${state.turnCount + 1} (${rp.plan.length} симв.)`, rp.plan);
     if (lastReasoning.trim())
       logEvent('info', 'think', `Размышление модели, ход ${state.turnCount + 1} (${lastReasoning.trim().length} симв.)`, lastReasoning.trim());
