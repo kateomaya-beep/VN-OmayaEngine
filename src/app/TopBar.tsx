@@ -6,6 +6,8 @@ import { ConnectionPanel } from '../modules/shared/ConnectionPanel';
 import { ExtensionsPanel } from '../modules/shared/ExtensionsPanel';
 import { PresetPanel } from '../modules/shared/PresetPanel';
 import { GameMasterPanel } from '../modules/shared/GameMasterPanel';
+import { RequestInspector } from '../modules/shared/RequestInspector';
+import { useRequestTrace } from '../ai/requestTrace';
 import { LogsPanel } from '../modules/shared/LogsPanel';
 import { ToastHost } from '../shared/ToastHost';
 import { useLogs } from '../shared/logStore';
@@ -283,6 +285,11 @@ export function TopBarControls({
                 />
               )}
               <MenuItem
+                icon="📤"
+                label={L('Что уходит модели', 'What the model gets')}
+                onClick={() => useRequestTrace.getState().show()}
+              />
+              <MenuItem
                 icon="📋"
                 label={
                   errorCount > 0
@@ -319,6 +326,7 @@ export function TopBarControls({
           />
         </>
       )}
+      <RequestInspector />
       <LogsPanel open={logsOpen} onClose={() => setLogsOpen(false)} />
       <ToastHost />
     </>

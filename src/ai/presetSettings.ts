@@ -1,3 +1,4 @@
+import { isEngineDirective, type EngineDirective } from './requestTrace';
 import { create } from 'zustand';
 import { defaultPreset, normalizePreset, type PromptPreset } from './promptPreset';
 import { defaultRpPreset, normalizeRpPreset } from './rpPreset';
@@ -170,6 +171,8 @@ export interface PresetSettings {
   // осталась бы незакрытой.
   hidePrefill: boolean;
   advancedBlocks: AdvancedPromptBlock[];
+  // Директивы движка, которые игрок выключил (см. ENGINE_DIRECTIVES).
+  engineOff?: EngineDirective[];
 }
 
 const LS_KEY = 'nf_preset';
@@ -336,8 +339,10 @@ function load(): PresetSettings {
               content: b.content,
               depth: num(b.depth, 0),
               mode: b.mode === 'rp' || b.mode === 'vn' ? b.mode : undefined,
+              role: b.role === 'system' || b.role === 'assistant' ? b.role : undefined,
             }))
         : [],
+      engineOff: Array.isArray(v.engineOff) ? v.engineOff.filter(isEngineDirective) : undefined,
     };
   } catch {
     return d;

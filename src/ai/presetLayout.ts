@@ -1,0 +1,92 @@
+import type { DynamicSource, PromptBlock } from './promptPreset';
+
+// КУДА ВСТАНЕТ БЛОК ПРЕСЕТА. Одно правило на двоих: по нему сборщик собирает
+// запрос, а панель рисует порядок. Пока у каждого было своё представление, панель
+// обещала одно, а модели уходило другое.
+
+/**
+ * system  — в системную часть, самое начало запроса;
+ * before  — отдельным сообщением перед историей;
+ * history — сама переписка;
+ * below   — отдельным сообщением после истории, перед ходом;
+ * live    — в «живой блок» перед ходом (режим кэша);
+ * depth   — внутрь переписки, на глубину injectDepth.
+ */
+export type BlockPlace = 'system' | 'before' | 'history' | 'below' | 'live' | 'depth';
+
+// Динамические блоки, меняющиеся каждый ход: в режиме кэша им не место в начале.
+const LIVE_DYNAMICS = new Set<DynamicSource>(['lorebook', 'state', 'gamemaster', 'voice']);
+export const isLiveDynamic = (d: DynamicSource) => LIVE_DYNAMICS.has(d);
+
+// Макросы, чьё значение меняется каждый ход.
+const VOLATILE_MACRO =
+  /\{\{\s*(scene|location|date|time|turn|realdate|realtime|lastmessage|lastusermessage|stat\s*:|random\s*:|roll\s*:|getvar|setvar|addvar|incvar|decvar)/i;
+
+export function placeBlocks(blocks: PromptBlock[], cacheMode: boolean): Map<string, BlockPlace> {
+  const out = new Map<string, BlockPlace>();
+  let below = false;
+  let messagesStarted = false;
+  for (const b of blocks) {
+    if (b.dynamic === 'history') {
+      out.set(b.id, 'history');
+      if (b.enabled) below = true;
+      continue;
+    }
+    if (b.injectDepth !== undefined) out.set(b.id, 'depth');
+    else if (cacheMode && b.dynamic && isLiveDynamic(b.dynamic)) out.set(b.id, 'live');
+    else if (cacheMode && !b.dynamic && !below && VOLATILE_MACRO.test(b.content)) out.set(b.id, 'live');
+    else if (below) out.set(b.id, 'below');
+    else if ((b.role || 'system') !== 'system') {
+      out.set(b.id, 'before');
+      if (b.enabled) messagesStarted = true;
+    }
+    // Порядок списка — закон: system-блок, стоящий НИЖЕ сообщения user/assistant,
+    // остаётся ниже него, а не перепрыгивает в системную часть. С кэшем — как
+    // раньше, наверх: там сообщения system превращаются в user и сменили бы роль.
+    else out.set(b.id, messagesStarted && !cacheMode ? 'before' : 'system');
+  }
+  return out;
+}
+
+/** Сдвинуть блок на шаг среди соседей по потоку: вставки «на глубине» порядок списка не занимают. */
+export function moveInFlow(blocks: PromptBlock[], id: string, delta: -1 | 1): PromptBlock[] {
+  const from = blocks.findIndex((b) => b.id === id);
+  if (from < 0) return blocks;
+  let to = from + delta;
+  while (blocks[to] && blocks[to].injectDepth !== undefined) to += delta;
+  if (!blocks[to]) return blocks;
+  const next = [...blocks];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
+
+export const DYN_LABEL: Record<DynamicSource, string> = {
+  world: 'Мир и правила',
+  plot: 'Сюжетная арка',
+  lorebook: 'Лорбук',
+  characters: 'Персонажи',
+  manifest: 'Ассеты (фоны, музыка)',
+  state: 'Статы и сцена',
+  memory: 'Память (главы, снапшот)',
+  memorybook: 'Меморибук',
+  gamemaster: 'Game Master',
+  voice: 'Образцы речи',
+  history: 'История',
+};
+
+/**
+ * Блоки, которые движок добавляет сам, если в пресете их НЕТ (импорт из Таверны):
+ * без них модель не увидит мира и памяти. Выключенный галочкой блок не возвращается.
+ * Списка ассетов в РП нет: «выбери backgroundId» — поле новеллы, в ответе-прозе его
+ * некуда писать, и он только сбивал формат.
+ */
+export function requiredDynamics(mode: 'rp' | 'vn'): DynamicSource[] {
+  const all: DynamicSource[] = ['world', 'plot', 'lorebook', 'characters', 'manifest', 'state', 'gamemaster', 'memory', 'memorybook'];
+  return mode === 'rp' ? all.filter((k) => k !== 'manifest') : all;
+}
+
+/** Каких обязательных блоков в пресете нет — их движок подставит в конец системной части. */
+export function missingDynamics(blocks: PromptBlock[], mode: 'rp' | 'vn'): DynamicSource[] {
+  return requiredDynamics(mode).filter((k) => !blocks.some((b) => b.dynamic === k));
+}

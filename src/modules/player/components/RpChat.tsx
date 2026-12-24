@@ -3,7 +3,7 @@ import { usePlayerStore } from '../playerStore';
 import { Console } from './Console';
 import { Markdown } from '../../../shared/markdown';
 import { stripMoveTag } from '../../../ai/responseParser';
-import { parseRpResponse } from '../../../ai/rpResponse';
+import { parseRpResponse, visiblePrefill } from '../../../ai/rpResponse';
 import { expandMacros, protagonistName } from '../../../ai/macros';
 import { applyRegexRules, WIDGET_RE } from '../../../ai/regexRules';
 import { settingsForMode, usePresetSettings } from '../../../ai/presetSettings';
@@ -103,7 +103,7 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
       // уже применён, и текст на экране разошёлся бы с текстом в контексте.
       const rp = parseRpResponse(m.content, {
         guard: false,
-        prefill: cfg.hidePrefill ? cfg.prefill : undefined,
+        prefill: cfg.hidePrefill ? visiblePrefill(cfg.prefill) : undefined,
       });
       return {
         // Ответы, сохранённые «лесенкой» до починки, — склеиваем и на показе.

@@ -7,7 +7,8 @@ import { repairChunkBreaks, storyText, stripThinkingBlocks } from './rpResponse'
 import { illustrationDirective, narratorMarksDue } from './illustrations';
 import { applyRegexRules } from './regexRules';
 import { getPresetSettings, presetForMode, settingsForMode } from './presetSettings';
-import { modelAlwaysThinks, modelIsVerboseThinker } from './providers';
+import { modelAlwaysThinks, modelIsVerboseThinker, prefillRoute } from './providers';
+import type { EngineDirective, EngineNote, RequestTrace, TraceSegment, TraceZone } from './requestTrace';
 import { composeThinkingPlan, planSteps } from './thinkingPlan';
 import { choiceModeDirective, choiceModeOf } from './choiceMode';
 import { matchLorebook } from './lorebookEngine';
@@ -25,7 +26,8 @@ import { estimateTokens } from '../shared/utils';
 import { activeTokenizer, prefetchTokens } from './tokenCount';
 import { effectiveContextBudget, gatewayFix } from './gatewayLimit';
 import { turnMaxTokens } from './turnLimits';
-import { cachePromptOn } from './connection';
+import { cachePromptOn, getConnection } from './connection';
+import { DYN_LABEL, isLiveDynamic, missingDynamics, placeBlocks, requiredDynamics } from './presetLayout';
 
 // Служебные токены роли вокруг каждого сообщения (Gemini, OpenAI — около 4).
 const MSG_OVERHEAD = 4;
@@ -745,15 +747,6 @@ async function buildMemoryPlan(
   };
 }
 
-// Режим кэша: блоки, которые меняются от хода к ходу, — в живой блок после
-// истории. Персонажи, память и меморибук делятся на неизменное и живое сами.
-const LIVE_DYNAMICS = new Set<DynamicSource>(['lorebook', 'state', 'gamemaster', 'voice']);
-// Макросы, значение которых меняется от хода к ходу (см. macros.ts): время и место
-// игры, номер хода, реальное время, последнее сообщение, статы, случайности,
-// переменные. {{summary}} меняется только при свёртке — он не в списке.
-const VOLATILE_MACRO =
-  /\{\{\s*(scene|location|date|time|turn|realdate|realtime|lastmessage|lastusermessage|stat\s*:|random\s*:|roll\s*:|getvar|setvar|addvar|incvar|decvar)/i;
-
 // КОРОТКИЕ НАПОМИНАНИЯ «НА ГЛУБИНЕ». Правила поведения лежат в начале системной
 // части — на длинной истории это примерно 3% от начала запроса, после них идут
 // десятки тысяч токенов сюжета. Модель весит свежее сильнее, и правило, прочитанное
@@ -1123,6 +1116,8 @@ export interface BuiltRequest {
   // Движок читает это, чтобы не пытаться разобрать прозу как JSON и наоборот.
   mode: NarrativeMode;
   expectStateBlock: boolean;
+  /** Карта запроса: что где стоит и что движок сделал от себя. */
+  trace: RequestTrace;
 }
 
 export async function buildRequest(
@@ -1236,27 +1231,29 @@ export async function buildRequest(
   // формат «только проза»; в новелле они часть JSON-контракта и остаются.
   const foreign = !!preset.foreign;
   const foreignRp = foreign && mode === 'rp';
-  const systemParts: string[] = [];
+  // КАРТА ЗАПРОСА для панели «Что уходит модели»: подписи ставятся там же, где
+  // собирается сам запрос, поэтому разойтись с ним не могут.
+  const off = new Set<EngineDirective>(ps.engineOff || []);
+  const sysTrace: { label: string; content: string; engineKey?: EngineDirective }[] = [];
+  const systemParts = {
+    push(label: string, content: string, engineKey?: EngineDirective) {
+      if (engineKey && off.has(engineKey)) return;
+      sysTrace.push({ label, content, engineKey });
+    },
+  };
+  const origin = new Map<LlmMessage, { label: string; depth?: number }>();
+  const named = (label: string, msg: LlmMessage, depth?: number): LlmMessage => {
+    origin.set(msg, { label, depth });
+    return msg;
+  };
+  const engineNotes: EngineNote[] = [];
   const presetMessages: LlmMessage[] = [];
   // Блоки с глубиной вставки — уходят внутрь истории, на N сообщений от конца.
-  const depthBlocks: { depth: number; msg: LlmMessage }[] = [];
+  const depthBlocks: { depth: number; label: string; msg: LlmMessage }[] = [];
   // СОСТАВ ЗАПРОСА — для счётчика токенов в пресете: что сколько занимает.
   // Тексты копим, а считаем в конце — когда точные числа словаря уже в кэше.
   const parts = new Map<string, string[]>();
   const count = (label: string, text: string) => parts.set(label, [...(parts.get(label) || []), text]);
-  const DYN_LABEL: Record<DynamicSource, string> = {
-    world: 'Мир и правила',
-    plot: 'Сюжетная арка',
-    lorebook: 'Лорбук',
-    characters: 'Персонажи',
-    manifest: 'Ассеты (фоны, музыка)',
-    state: 'Статы и сцена',
-    memory: 'Память (главы, снапшот)',
-    memorybook: 'Меморибук',
-    gamemaster: 'Game Master',
-    voice: 'Образцы речи',
-    history: 'История',
-  };
   const renderedDynamics = new Set<DynamicSource>();
   // Куда вставлять живую историю. null — блока «История переписки» в пресете нет
   // (старые пресеты): тогда, как раньше, история идёт после всех блоков.
@@ -1270,6 +1267,7 @@ export async function buildRequest(
   const enabledBuiltins = new Set(
     preset.blocks.filter((b) => b.enabled && b.builtinKey).map((b) => b.builtinKey as string)
   );
+  const places = placeBlocks(preset.blocks, cacheMode);
   for (const block of preset.blocks) {
     if (!block.enabled) {
       if (block.dynamic) disabledDynamics.add(block.dynamic);
@@ -1294,34 +1292,15 @@ export async function buildRequest(
     if (!text.trim()) continue;
     count(block.dynamic ? DYN_LABEL[block.dynamic] : 'Правила пресета', text);
     const role = block.role || 'system';
-    if (block.injectDepth !== undefined) {
-      depthBlocks.push({ depth: block.injectDepth, msg: { role, content: text } });
-      continue;
-    }
-    // Режим кэша: блок, который меняется каждый ход, — в живой блок после истории,
-    // где бы он ни стоял в пресете.
-    if (cacheMode && block.dynamic && LIVE_DYNAMICS.has(block.dynamic)) {
+    // ПОЛОЖЕНИЕ БЛОКА РЕШАЕТ, КУДА ОН УЙДЁТ (см. presetLayout — то же правило
+    // рисует порядок в панели пресета).
+    const place = places.get(block.id);
+    if (place === 'depth') depthBlocks.push({ depth: block.injectDepth ?? 0, label: block.name, msg: { role, content: text } });
+    else if (place === 'live') {
       liveBlocks.push(text);
-      continue;
-    }
-    // Статичный блок с меняющимся макросом (время, ход, {{random}}, последнее
-    // сообщение…) выше истории менял бы начало запроса каждый ход — тоже вниз.
-    if (cacheMode && !block.dynamic && historyAt === null && VOLATILE_MACRO.test(block.content)) {
-      liveBlocks.push(text);
-      volatileMoved.push(block.name || block.id);
-      continue;
-    }
-    // ПОЛОЖЕНИЕ БЛОКА РЕШАЕТ, КУДА ОН УЙДЁТ. Раньше решала только роль: любой
-    // system-блок улетал в системную часть, то есть в самое начало запроса, —
-    // и опустить его ниже истории было НЕВОЗМОЖНО. Пользователь переставлял блок
-    // в панели, порядок сохранялся, а в запросе не менялось ничего: движок молча
-    // возвращал блок наверх. Теперь всё, что стоит ниже «Истории переписки», едет
-    // после неё отдельным сообщением — со своей ролью, как выбрано в панели.
-    // (Строгим шлюзам системное сообщение посреди диалога не нравится — на этот
-    // случай в пресете есть «Обработка промпта»: «Полустрогая» превратит его в
-    // user-сообщение, как это делает Таверна.)
-    if (role === 'system' && historyAt === null) systemParts.push(text);
-    else presetMessages.push({ role, content: text });
+      if (!block.dynamic) volatileMoved.push(block.name || block.id);
+    } else if (place === 'system') systemParts.push(block.name, text);
+    else presetMessages.push(named(block.name, { role, content: text }));
   }
 
   // ГАРАНТИЯ ДВИЖКОВЫХ БЛОКОВ (фикс «память не инжектится»): если блока НЕТ в
@@ -1333,17 +1312,19 @@ export async function buildRequest(
   // Осознанное «выключить» теперь уважается: это ваш пресет, а не наш.
   // 'history' сюда НЕ входит: её отсутствие в пресете означает «как раньше,
   // в конце», а не «блок потерялся».
-  const REQUIRED_DYNAMICS: DynamicSource[] = [
-    'world', 'plot', 'lorebook', 'characters', 'manifest', 'state', 'gamemaster', 'memory', 'memorybook',
-  ];
   if (volatileMoved.length) {
+    engineNotes.push({
+      what: `Блоки с меняющимися макросами переехали под историю: ${volatileMoved.join(', ')}`,
+      why: 'Включён кэш запроса: начало не должно меняться от хода к ходу.',
+      fix: 'Чтобы блоки стояли как в пресете, снимите «Кэшировать запрос» в розетке.',
+    });
     logEvent(
       'info',
       'prompt',
       `Кэш: блоки пресета с меняющимися макросами [${volatileMoved.join(', ')}] перенесены в блок «сейчас» после истории — иначе они меняли бы начало запроса каждый ход.`
     );
   }
-  const turnedOff = REQUIRED_DYNAMICS.filter((k) => disabledDynamics.has(k));
+  const turnedOff = requiredDynamics(mode === 'rp' ? 'rp' : 'vn').filter((k) => disabledDynamics.has(k));
   if (turnedOff.length) {
     logEvent(
       'info',
@@ -1351,14 +1332,19 @@ export async function buildRequest(
       `Блоки [${turnedOff.join(', ')}] выключены в пресете — в контекст не идут. Это ваш выбор, движок их не подставляет.`
     );
   }
-  const missing = REQUIRED_DYNAMICS.filter((k) => !renderedDynamics.has(k) && !disabledDynamics.has(k));
+  const missing = missingDynamics(preset.blocks, mode === 'rp' ? 'rp' : 'vn');
   if (missing.length) {
+    engineNotes.push({
+      what: `Добавлены блоки, которых нет в пресете: ${missing.map((k) => DYN_LABEL[k]).join(', ')}`,
+      why: 'Без них модель не увидит мир, персонажей или память.',
+      fix: 'Не нужны — снимите галочку: в пресете они показаны в конце системной части.',
+    });
     logEvent('info', 'prompt', `В пресете нет динамических блоков [${missing.join(', ')}] — добавлены движком`);
     for (const k of missing) {
       const text = await dynamicContent[k]();
       if (text.trim()) {
-        if (cacheMode && LIVE_DYNAMICS.has(k)) liveBlocks.push(text);
-        else systemParts.push(text);
+        if (cacheMode && isLiveDynamic(k)) liveBlocks.push(text);
+        else systemParts.push(DYN_LABEL[k], text);
         count(DYN_LABEL[k], text);
       }
     }
@@ -1376,13 +1362,15 @@ export async function buildRequest(
   // же весом, что в новелле, но про абзацы прозы вместо бит.
   const tl = ps.turnLength || DEFAULT_TURN_LENGTH;
   if (!foreignRp) systemParts.push(
+    'Длина хода',
     mode === 'rp'
       ? `TURN LENGTH (authoritative; overrides every other length or pacing instruction): ${tl.min}–${tl.max} words of story.
 - ${tl.max} is a hard ceiling; stop at a natural pause inside the range, do not pad.
 - ${tl.min} is a real floor: if short, add a beat that moves something (an action, a reveal, a shift), never filler.
 - Reach the length with more paragraphs, not longer ones.
 - The range is the author's choice; do not drift toward a "normal" reply length.`
-      : `TURN LENGTH & BEATS (authoritative; overrides other length guidance): ${tl.min}–${tl.max} words total; stop at a natural pause, do not overshoot. Medium beats of 1–3 sentences; grow the turn with more beats, not bigger ones. Mix dialogue and narration: present characters speak via "dialogue" beats with their characterId (this shows their sprite).`
+      : `TURN LENGTH & BEATS (authoritative; overrides other length guidance): ${tl.min}–${tl.max} words total; stop at a natural pause, do not overshoot. Medium beats of 1–3 sentences; grow the turn with more beats, not bigger ones. Mix dialogue and narration: present characters speak via "dialogue" beats with their characterId (this shows their sprite).`,
+    'length'
   );
   // Частота выборов. По умолчанию (gap = 0) выборы обязательны КАЖДЫЙ ход — иначе
   // игрок упирается в экран без вариантов. Ползунок в пресете (gap > 0) — осознанный
@@ -1395,10 +1383,11 @@ export async function buildRequest(
   // РП-пресет и заставляла модель предлагать выбор каждый ход.
   // Режим выбора в РП — подключается по проекту (вкладка «Выборы» в Game Master).
   const choiceMode = choiceModeOf(project);
-  if (mode === 'rp' && choiceMode) systemParts.push(choiceModeDirective(project, choiceMode));
+  if (mode === 'rp' && choiceMode) systemParts.push('Режим выбора', choiceModeDirective(project, choiceMode));
   if (mode !== 'rp') {
     const gap = ps.choiceMinGap ?? 0;
     systemParts.push(
+      'Выборы',
       gap > 0
         ? `CHOICES (authoritative): offer choices at most once every ~${gap} turns, only at a real decision point; otherwise choices: [].`
         : `CHOICES (authoritative): every turn ends with 2–4 choices; never an empty array. From the hero's side, different in intent or tone, actions in *italics*, no move tags, no bare "Continue".`
@@ -1408,9 +1397,11 @@ export async function buildRequest(
   // id/настроения ассетов остаются английскими.
   const narr = ps.narrativeLanguage === 'en' ? 'English' : 'Russian (русский)';
   systemParts.push(
+    'Язык повествования',
     mode === 'rp'
       ? `LANGUAGE (authoritative): all story text in ${narr}, whatever the language of instructions or cards. Keep names and proper nouns as given.`
-      : `LANGUAGE (authoritative): all story text (narration, thoughts, dialogue, choices) in ${narr}, whatever the language of instructions or cards. JSON keys, ids, emotion keys, outfit tags, moods and background ids stay exactly as given.`
+      : `LANGUAGE (authoritative): all story text (narration, thoughts, dialogue, choices) in ${narr}, whatever the language of instructions or cards. JSON keys, ids, emotion keys, outfit tags, moods and background ids stay exactly as given.`,
+    'language'
   );
   // Стиль русского. Блоки прозы теперь прямо задают современный стиль, но
   // правленые пресеты этих строк не получат — поэтому короткая страховка от
@@ -1421,8 +1412,10 @@ export async function buildRequest(
   const hasLanguageToggle = preset.blocks.some((b) => b.builtinKey === 'language' || b.builtinKey === 'rp_language');
   if (ps.narrativeLanguage !== 'en' && !hasLanguageToggle && !foreign) {
     systemParts.push(
+      'Стиль русского',
       'RUSSIAN STYLE (authoritative): modern literary Russian, as in a contemporary novel; dialogue is natural present-day speech. ' +
-        'Folk or archaic words (ишь, гляди-ка, авось, кабы, давеча, сударь, батюшки) only if a character\'s card or samples use them; setting or social status alone never justify them.'
+        'Folk or archaic words (ишь, гляди-ка, авось, кабы, давеча, сударь, батюшки) only if a character\'s card or samples use them; setting or social status alone never justify them.',
+      'style'
     );
   }
   // Реестр персонажей (patch character-registry) — идентичность по id + правило.
@@ -1431,16 +1424,18 @@ export async function buildRequest(
   const worldCtx = worldStateBlock(project, state, worldSplit);
   if (worldCtx) {
     if (worldSplit?.rules) {
-      systemParts.push(worldSplit.rules);
+      systemParts.push('Состояние мира: правила', worldSplit.rules);
       count('Состояние мира (часы, деньги, вещи)', worldSplit.rules);
     }
-    (cacheMode ? liveBlocks : systemParts).push(worldCtx);
+    if (cacheMode) liveBlocks.push(worldCtx);
+    else systemParts.push('Состояние мира (часы, деньги, вещи)', worldCtx);
     count('Состояние мира (часы, деньги, вещи)', worldCtx);
   }
   // Телефон-коммуникации (Batch 7) — только если расширение включено.
   const phoneCtx = phoneBlock(project, state);
   if (phoneCtx) {
-    (cacheMode ? liveBlocks : systemParts).push(phoneCtx);
+    if (cacheMode) liveBlocks.push(phoneCtx);
+    else systemParts.push('Телефон', phoneCtx);
     count('Телефон', phoneCtx);
   }
 
@@ -1450,6 +1445,7 @@ export async function buildRequest(
   // отдельно поток сообщений, не понимая, что новее. Отсюда и откаты состояния —
   // модель принимала снапшот (срез на момент прошлой свёртки) за самое свежее.
   systemParts.push(
+    'Пояснение порядка контекста',
     cacheMode
       ? `=== CONTEXT ORDER ===\n` +
           `Above: background — world, character sheets, memory (chapters oldest → newest; the snapshot is from the last memory fold). ` +
@@ -1459,9 +1455,10 @@ export async function buildRequest(
       : `=== CONTEXT ORDER ===\n` +
           `Above: background — world, characters, memory (chapters oldest → newest; the snapshot is from the last memory fold). ` +
           `Below: the recent story verbatim, newer than everything above; the last user message is the move to answer. ` +
-          `If recent messages contradict the background, the recent messages win: continue from them, never rewind.`
+          `If recent messages contradict the background, the recent messages win: continue from them, never rewind.`,
+    'order'
   );
-  const system = systemParts.join('\n\n');
+  const system = sysTrace.map((x) => x.content).join('\n\n');
 
   // ЖИВОЙ БЛОК (режим кэша): всё, что меняется от хода к ходу, — одним сообщением
   // после истории, перед ходом игрока. Начало запроса до него не меняется.
@@ -1501,7 +1498,7 @@ export async function buildRequest(
   const rx = (text: string, role: 'ai' | 'user', depth = 0) =>
     applyRegexRules(text, ps.regexRules, { role, scope: 'prompt', depth, expand: (t) => expandMacros(t, ctx) });
   const histSlice = state.history.slice(-histCap);
-  let window: LlmMessage[] = histSlice.map((m, i) =>
+  let window: LlmMessage[] = histSlice.map((m, i): LlmMessage =>
     m.role === 'assistant'
       ? {
           role: 'assistant' as const,
@@ -1534,8 +1531,9 @@ export async function buildRequest(
   // размышления, вставки на глубине (у Dr. D там вся цепочка рассуждений) — легко
   // полторы-две тысячи. Бюджет от этого протекал: «потолок 80 000», а запрос больше.
   // Считаем по тем же источникам, из которых хвост потом соберётся.
+  const allNotes = off.has('notes') ? [] : [...getGlobalNotes(), ...state.authorNotes].filter((n) => n.text.trim());
   const tailTexts = [
-    [...getGlobalNotes(), ...state.authorNotes].map((n) => n.text).join('\n'),
+    allNotes.map((n) => n.text).join('\n'),
     ps.banWords ?? (foreign ? '' : DEFAULT_BAN_WORDS),
     state.oocNote || '',
     opts?.extraDirective || '',
@@ -1607,6 +1605,7 @@ export async function buildRequest(
       { role: 'user', content: opening ? `[GAME START] ${opening}` : '[GAME START]' },
       ...window,
     ];
+    origin.set(window[0], { label: '[GAME START] — подставлен движком' });
     logEvent(
       'info',
       'prompt',
@@ -1667,57 +1666,93 @@ export async function buildRequest(
   // В ленте её нет и в историю она не попадает: собирается заново каждый ход из
   // состояния (buildRequest вызывается на каждый ход с нуля), поэтому и накопиться
   // в переписке не может.
-  const withMove: LlmMessage[] = [...messages];
-  const ooc = expandMacros((state.oocNote || '').trim(), ctx);
-  let oocMsg: LlmMessage | null = null;
-  if (ooc) {
-    oocMsg = {
-      role: 'user',
-      content:
-        '[OOC from the player to you, the narrator. Not in the story: nobody hears it; never answer or mention it. ' +
-        'A binding condition for how you write this turn:]\n' +
-        ooc,
-    };
-    withMove.push(oocMsg);
+  const ooc = off.has('ooc') ? '' : expandMacros((state.oocNote || '').trim(), ctx);
+  const oocMsg: LlmMessage | null = ooc
+    ? named('Невидимая OOC-записка', {
+        role: 'user',
+        content:
+          '[OOC from the player to you, the narrator. Not in the story: nobody hears it; never answer or mention it. ' +
+          'A binding condition for how you write this turn:]\n' +
+          ooc,
+      })
+    : null;
+  const moveMsg: LlmMessage = named('Ваш ход', { role: 'user', content: rx(playerMove, 'user') });
+  const withMove: LlmMessage[] = [...messages, moveMsg];
+  // Шлюзы Gemini и Claude собирают все system-сообщения в системную инструкцию.
+  const lifted = presetMessages.slice(historyAt ?? presetMessages.length).filter((m) => m.role === 'system');
+  if (!cacheMode && lifted.length && /gemini|claude/i.test(getConnection().model || '') && (ps.promptProcessing === 'none' || ps.promptProcessing === 'merge')) {
+    engineNotes.push({
+      what: `Блоки ниже истории могут уехать наверх: ${lifted.map((m) => origin.get(m)?.label).join(', ')}`,
+      why: 'Шлюзы Gemini и Claude обычно собирают сообщения с ролью system в начало запроса.',
+      fix: 'Поставьте этим блокам роль user — тогда они останутся прямо перед ходом.',
+    });
   }
-  const moveMsg: LlmMessage = { role: 'user', content: rx(playerMove, 'user') };
-  withMove.push(moveMsg);
-  // Вставки на глубину: блоки пресета с injectDepth и продвинутые блоки. Глубина
-  // считается от ленты ДО вставок — иначе блок на глубине 0 сдвигал бы всё, что
-  // вставлено на глубину 1, и порядок зависел бы от того, кто вставлен первым.
-  // Блоки одной глубины идут в своём порядке.
+  // ВСТАВКИ НА ГЛУБИНУ: блоки пресета, свои вставки и заметки с глубиной. Глубина
+  // считается как в Таверне — только по переписке: ход игрока, под ним история.
+  // Записка OOC и блоки «ниже истории» в счёт не идут: раньше записка сдвигала все
+  // вставки на одну, а на глубине 1 ещё и отрывалась от хода.
+  // Одинаковая глубина — в своём порядке.
   const injections = [
     ...depthBlocks,
-    ...blocks.map((b) => ({ depth: Math.max(0, Math.floor(b.depth)), msg: { role: 'user' as const, content: expandMacros(b.content, ctx) } })),
+    ...blocks.map((b) => ({ depth: Math.max(0, Math.floor(b.depth)), label: 'Своя вставка', msg: { role: b.role ?? ('user' as const), content: expandMacros(b.content, ctx) } })),
+    ...allNotes
+      .filter((n) => n.depth)
+      .map((n) => ({
+        depth: n.depth!,
+        label: 'Авторская заметка',
+        msg: { role: 'user' as const, content: `[AUTHOR NOTE — binding instruction from the author, not part of the story:]\n${expandMacros(n.text, ctx)}` },
+      })),
   ];
   // Режим кэша: вставка на глубину N каждый ход съезжает внутри истории (история
   // растёт, а вставка держится в N сообщениях от конца) — и ломает кэш истории
   // с этого места. Поэтому все вставки — сразу после истории (глубина 1), а
   // вставленные «после хода» (0) остаются там же.
-  if (cacheMode) for (const x of injections) x.depth = Math.min(x.depth, 1);
-  if (injections.length) {
-    const base = withMove.splice(0);
-    const at = (d: number) => injections.filter((x) => Math.min(x.depth, base.length) === d).map((x) => x.msg);
-    base.forEach((m, i) => withMove.push(...at(base.length - i), m));
-    withMove.push(...at(0));
+  if (cacheMode) {
+    const moved = injections.filter((x) => x.depth > 1);
+    if (moved.length) {
+      engineNotes.push({
+        what: `Глубина не соблюдена: ${moved.map((x) => `«${x.label}» ${x.depth} → 1`).join(', ')}`,
+        why: 'Включён кэш запроса: вставка внутри истории ломала бы его каждый ход.',
+        fix: 'Чтобы глубина работала точно, снимите «Кэшировать запрос» в розетке.',
+      });
+    }
+    for (const x of moved) x.depth = 1;
   }
-  // Живой блок — сразу перед запиской OOC (или ходом), после вставок на глубину:
-  // глубина считается по ленте без него, как и раньше.
-  if (liveText) withMove.splice(withMove.indexOf(oocMsg ?? moveMsg), 0, { role: 'user', content: liveText });
+  const chat = [...window, moveMsg];
+  for (const x of injections) {
+    const msg = named(x.label, x.msg, x.depth);
+    if (x.depth === 0) withMove.push(msg);
+    else withMove.splice(withMove.indexOf(chat[Math.max(0, chat.length - x.depth)]), 0, msg);
+  }
+  // Живой блок — перед запиской OOC, она — вплотную к ходу.
+  if (liveText) withMove.splice(withMove.indexOf(moveMsg), 0, named('Живой блок: состояние на сейчас', { role: 'user', content: liveText }));
+  if (oocMsg) withMove.splice(withMove.indexOf(moveMsg), 0, oocMsg);
   // Режим кэша: ни одного system-сообщения после начала. Шлюзы (и Gemini, и Claude)
   // поднимают ВСЕ system-сообщения в системную инструкцию — то есть ПЕРЕД историей.
   // Меняющийся блок с ролью system ниже истории (кубик пульса, свой тумблер с
   // макросом) менял тогда самое начало запроса, и история не кэшировалась вовсе.
   // Здесь он остаётся там, где стоял, но обычным сообщением.
   if (cacheMode) {
-    for (let i = 0; i < withMove.length; i++) if (withMove[i].role === 'system') withMove[i] = { ...withMove[i], role: 'user' };
+    for (let i = 0; i < withMove.length; i++) {
+      const old = withMove[i];
+      if (old.role !== 'system') continue;
+      withMove[i] = { ...old, role: 'user' };
+      const o = origin.get(old);
+      if (o) origin.set(withMove[i], o);
+    }
   }
 
   // ХВОСТ ПОСЛЕ ХОДА ИГРОКА — ОДНИМ сообщением. Раньше заметки, директива события,
   // реролл и ремайндер шли 2–4 ОТДЕЛЬНЫМИ user-сообщениями, и ход игрока оказывался
   // за несколько сообщений до конца. Модели, сильнее весящие последнее сообщение,
   // отвечали на ремайндер и «забывали» сам ход. Теперь после хода ровно один блок.
-  const tail: string[] = [];
+  const tailTrace: { label: string; content: string; engineKey?: EngineDirective }[] = [];
+  const tail = {
+    push(label: string, content: string, engineKey?: EngineDirective) {
+      if (engineKey && off.has(engineKey)) return;
+      tailTrace.push({ label, content, engineKey });
+    },
+  };
 
   // СВЕЖИЕ ФАКТЫ — ПОСЛЕДНИМИ. Всё «состояние мира» (часы, досье, снапшот) лежит в
   // системной части, то есть ДО истории. Модели читают системный промпт как высшую
@@ -1755,17 +1790,16 @@ export async function buildRequest(
     .map((c) => `${c.name}: ${c.status}`);
   if (freshDossiers.length) nowBits.push(`Current status: ${freshDossiers.join('; ')}`);
   if (nowBits.length) {
-    tail.push(
-      `[STATE RIGHT NOW — overrides older values above]\n${nowBits.join('\n')}`
-    );
+    tail.push('Состояние прямо сейчас', `[STATE RIGHT NOW — overrides older values above]\n${nowBits.join('\n')}`, 'now');
   }
 
   // Заметки для ИИ (Author's Note, см. CR v2 §M): универсальные + проектные.
   // Пометка приоритета обязательна: заметка соревнуется с планом (plotOutline,
   // адженда, крючки снапшота) и без явного «перекрывает» проигрывала ему.
-  const notes = [...getGlobalNotes(), ...state.authorNotes].filter((n) => n.text.trim());
+  const notes = allNotes.filter((n) => !n.depth);
   if (notes.length) {
     tail.push(
+      'Авторские заметки',
       '[AUTHOR NOTES — highest priority; override the plot outline, agenda, memory hooks and your plans. ' +
         'A prohibition holds until the player removes it; never work around it (other character, near-miss, dream, talk about it):]\n' +
         notes.map((n) => `- ${expandMacros(n.text, ctx)}`).join('\n')
@@ -1775,15 +1809,16 @@ export async function buildRequest(
   // Напоминания по включённым блокам поведения — перед директивами хода, но уже
   // после всей истории: это последнее, что модель читает про то, КАК себя вести.
   const depth = DEPTH_REMINDERS.filter((r) => r.keys.some((k) => enabledBuiltins.has(k))).map((r) => r.text);
-  if (depth.length) tail.push(depth.join('\n'));
+  if (depth.length) tail.push('Напоминания по включённым блокам', depth.join('\n'), 'reminders');
 
   // Стоп-слова. undefined = список по умолчанию, пустая строка = осознанно
   // выключено (тогда ни блока, ни пункта проверки в чек-листе размышления).
   // У чужого пресета свой список (у Dr. D — тумблер «banwords»), поэтому наш
   // дефолтный туда не добавляем; свой, вписанный автором, — да.
-  const banWords = (ps.banWords ?? (foreign ? '' : DEFAULT_BAN_WORDS)).trim();
+  const banWords = off.has('banwords') ? '' : (ps.banWords ?? (foreign ? '' : DEFAULT_BAN_WORDS)).trim();
   if (banWords) {
     tail.push(
+      'Стоп-слова',
       'BANNED PHRASES — never write these in any language or form, including rewordings and synonyms of the same image. ' +
         'Use a different image or drop the beat:\n' +
         banWords
@@ -1792,19 +1827,20 @@ export async function buildRequest(
 
   // Скрытая директива случайного события/СМС/реролла — игрок её не видит и она НЕ
   // сохраняется в истории (buildRequest собирает сообщения заново каждый ход).
-  if (opts?.extraDirective?.trim()) tail.push(opts.extraDirective.trim());
+  if (opts?.extraDirective?.trim()) tail.push('Событие или реролл', opts.extraDirective.trim());
 
   // Иллюстрации в РП: модель слышит о них, только когда вышел срок «не чаще раза
   // в N ходов» — иначе ставила бы метки каждый ход, а рисовать их всё равно нельзя.
   const illustrate = mode === 'rp' && narratorMarksDue(project, state.history);
-  if (illustrate) tail.push(illustrationDirective());
+  if (illustrate) tail.push('Иллюстрации', illustrationDirective());
 
   // Ремайндер формата + длины — последним в блоке. В РП он другой: там нет ни
   // JSON, ни битов, ни characterId, и старый текст прямо просил бы модель писать
   // служебную разметку в прозу.
   const stateOn = mode === 'rp' && enabledBuiltins.has(RP_STATE_BLOCK_KEY);
-  const lengthReminder =
-    mode === 'rp'
+  const lengthReminder = off.has('length')
+    ? ''
+    : mode === 'rp'
       ? `Length: ${tl.min}–${tl.max} words of story. Paragraphs; no walls of text, no one-liners.`
       : `Length: ${tl.min}–${tl.max} words in beats of 1–3 sentences; mix dialogue (with the speaker's characterId) and narration.`;
   const formatReminder =
@@ -1841,7 +1877,35 @@ export async function buildRequest(
   // модели тупят, а Gemini с Claude резвые» — у тех двоих думалка отключается.
   // Родное размышление теперь видно в ленте по мере набора, так что смысл
   // управляемого плана (видеть, что модель планирует) там и так закрыт.
-  const nativeThinker = modelAlwaysThinks();
+  const alwaysThinks = modelAlwaysThinks();
+  // СВОЙ ПРЕФИЛЛ ВАЖНЕЕ НАШЕГО. План в тегах открывается префиллом «<thinking>», и
+  // раньше он молча затирал префилл автора. Теперь свой уходит как написан, а
+  // чек-лист модель проходит про себя. Хотите и то и другое — закончите свой
+  // префилл строкой <thinking>: тогда план пойдёт сразу за ним.
+  const own = prefill;
+  const route = prefillRoute();
+  const ownBlocksTags = !!own && route !== 'off' && !/<think(ing)?>/i.test(own);
+  const nativeThinker = alwaysThinks || ownBlocksTags;
+  if (ps.guidedThinking && ownBlocksTags && !alwaysThinks) {
+    engineNotes.push({
+      what: 'План размышления ушёл чек-листом, без тегов <thinking>',
+      why: 'У вас задан свой префилл, а ответ может начинаться только с чего-то одного.',
+      fix: 'Нужны оба — закончите свой префилл строкой <thinking>.',
+    });
+  } else if (ps.guidedThinking && alwaysThinks) {
+    engineNotes.push({
+      what: 'План размышления ушёл чек-листом, без тегов <thinking>',
+      why: 'Движок считает, что эта модель думает всегда: второй план лёг бы поверх её собственного.',
+      fix: 'Вкладка «Контроль модели» → «План размышления» → «В тегах».',
+    });
+  }
+  if (!ps.guidedThinking && getPresetSettings().guidedThinking) {
+    engineNotes.push({
+      what: 'Управляемое размышление выключено',
+      why: `У пресета «${preset.name}» своя цепочка размышления.`,
+      fix: 'Чтобы работал план движка, выберите стандартный пресет или его копию.',
+    });
+  }
   if (ps.guidedThinking) {
     // План собирается из включённых блоков пресета (см. thinkingPlan.ts): каждый
     // шаг принадлежит своему тумблеру. Многословным семействам (Kimi, GLM) — его
@@ -1860,6 +1924,7 @@ export async function buildRequest(
       // отдаём чек-лист без тегов и без префилла: пусть пройдёт его в своём
       // размышлении, а в ответ напишет только сцену.
       tail.push(
+        'Чек-лист размышления',
         // Многословным (Kimi, GLM) — лимит и запрет черновика: без них родная думалка
         // разворачивала каждый пункт в абзац, писала сцену начерно и только потом
         // отвечала. Gemini 3 с этим справлялась сама — ей прежняя формулировка.
@@ -1877,12 +1942,14 @@ export async function buildRequest(
           'If reasoning must appear, put it in <thinking></thinking> before the prose:\n' +
           plan
       );
-      tail.push(`${formatReminder}\n${lengthReminder}`);
+      tail.push('Формат ответа', [formatReminder, lengthReminder].filter(Boolean).join('\n'));
       logEvent(
         'info',
         'prompt',
-        'Своё размышление в <thinking> для этой модели отключено: она думает всегда, и наш план лёг бы ' +
-          'поверх её собственного. К ней ушёл короткий чек-лист с лимитом ~100 слов — проходится в её родной думалке.'
+        ownBlocksTags && !alwaysThinks
+          ? 'План размышления ушёл чек-листом без тегов: ответ начинается с вашего префилла.'
+          : 'Своё размышление в <thinking> для этой модели отключено: она думает всегда, и наш план лёг бы ' +
+              'поверх её собственного. К ней ушёл чек-лист — проходится в её родной думалке.'
       );
     } else {
       const after =
@@ -1890,23 +1957,25 @@ export async function buildRequest(
           ? 'Then close </thinking> and write the scene only.'
           : 'Then close </thinking> and output the one JSON object, nothing after it.';
       tail.push(
+        'План размышления и формат ответа',
         `REASONING: start the reply with one <thinking></thinking> block, under ~${Math.max(60, planSteps(plan) * 10)} words. One short line per step, in order, in the story language. ` +
           'Checklist, not prose: no drafting or rehearsing the scene, no second pass. Clean step → "clean"/"ok"; otherwise name the fix.\n' +
-          `${plan}\n${after}\n${lengthReminder}\n${formatReminder}`
+          [plan, after, lengthReminder, formatReminder].filter(Boolean).join('\n')
       );
-      prefill = '<thinking>\n';
+      if (!own) prefill = '<thinking>\n';
     }
   } else {
     // Длину чужому пресету задают его тумблеры (у Dr. D — «size»), не наш ползунок.
-    tail.push(foreignRp ? formatReminder : `${formatReminder}\n${lengthReminder}`);
+    tail.push('Формат ответа', foreignRp ? formatReminder : [formatReminder, lengthReminder].filter(Boolean).join('\n'));
   }
 
   withMove.push({
     role: 'user',
     content:
       `(Engine directives for this turn. Answer the player's move above; this block only constrains how.)\n\n` +
-      tail.join('\n\n'),
+      tailTrace.map((x) => x.content).join('\n\n'),
   });
+  const directives = withMove[withMove.length - 1];
 
   // ПОСЛЕДНЯЯ ПРОВЕРКА ПОТОЛКА — по уже собранному запросу целиком. Прикидка
   // хвоста выше могла ошибиться; если запрос всё же вылез за бюджет, снимаем
@@ -1936,7 +2005,30 @@ export async function buildRequest(
     if (dropped) logEvent('warn', 'prompt', `Запрос не влезал в бюджет ${budget} ток. — сняты ещё старые сообщения истории (итого выброшено ${dropped}).`);
   }
 
+  if (dropped) {
+    engineNotes.push({
+      what: `Старые сообщения не поместились: ${dropped}`,
+      why: `Бюджет контекста — ${budget} ток.`,
+      fix: 'Поднимите «Бюджет контекста» в розетке; выброшенное уйдёт в свёртку памяти.',
+    });
+  }
+  const inHistory = new Set(window);
+  const firstHist = withMove.findIndex((m) => inHistory.has(m));
+  const moveAt = withMove.indexOf(moveMsg);
+  const lastHist = withMove.reduce((n, m, i) => (inHistory.has(m) ? i : n), -1);
+  const segments: TraceSegment[] = sysTrace.map((x) => ({ zone: 'system', role: 'system', ...x }));
+  withMove.forEach((m, i) => {
+    if (m === directives) {
+      segments.push(...tailTrace.map((x) => ({ zone: 'after' as const, role: m.role, ...x })));
+      return;
+    }
+    const zone: TraceZone = i === moveAt ? 'move' : i > moveAt ? 'after' : i > lastHist && lastHist >= 0 ? 'pre-move' : i < firstHist || firstHist < 0 ? 'before' : 'history';
+    const o = origin.get(m);
+    segments.push({ zone, role: m.role, label: o?.label ?? 'История', content: m.content, ...(o?.depth !== undefined ? { depth: o.depth } : {}) });
+  });
+
   return {
+    trace: { segments, notes: engineNotes },
     system,
     messages: withMove,
     prefill,

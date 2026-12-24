@@ -1,0 +1,212 @@
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { buildRequest } from '../src/ai/promptBuilder';
+import { previewTurn } from '../src/ai/gameEngine';
+import { importOwnPreset } from '../src/ai/presetTransfer';
+import { normalizeAltPresets } from '../src/ai/altPresets';
+import { defaultRpPreset } from '../src/ai/rpPreset';
+import { moveInFlow, placeBlocks } from '../src/ai/presetLayout';
+import { usePresetSettings } from '../src/ai/presetSettings';
+import { useModelControl } from '../src/ai/modelControl';
+import { useRequestTrace } from '../src/ai/requestTrace';
+import { connTarget, forgetLearnedModelQuirks, learnedAbout, runCompletion } from '../src/ai/providers';
+import { setCachePrompt, useConnection } from '../src/ai/connection';
+import { createEmptyProject, initialRuntimeState } from '../src/shared/factory';
+
+const patch = (p: any) => usePresetSettings.getState().patch(p);
+const conn = { provider: 'openai-compatible' as const, baseUrl: 'https://gw.test/v1', model: 'some-model' };
+beforeEach(() => {
+  forgetLearnedModelQuirks();
+  useModelControl.setState({ strict: false, rules: {} });
+  useConnection.getState().setConnection(conn);
+  setCachePrompt(false);
+  patch({ rpPreset: defaultRpPreset(), engineOff: undefined, prefill: undefined, guidedThinking: false, advancedBlocks: [], banWords: undefined });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function game() {
+  const project = createEmptyProject();
+  project.mode = 'rp';
+  const state = initialRuntimeState(project);
+  state.history = [
+    { role: 'user', content: 'ход1' },
+    { role: 'assistant', content: 'ответ1' },
+    { role: 'user', content: 'ход2' },
+    { role: 'assistant', content: 'ответ2' },
+  ];
+  return { project, state };
+}
+const labels = async (g = game()) => (await buildRequest(g.project, g.state, 'мой ход')).trace.segments;
+const block = (name: string, extra = {}) => ({ id: name, name, enabled: true, content: `текст ${name}`, ...extra });
+
+it('глубина считается по переписке, записка OOC её не сдвигает и стоит вплотную к ходу', async () => {
+  const g = game();
+  g.state.oocNote = 'записка';
+  g.state.authorNotes = [{ id: 'a', text: 'в хвост' }, { id: 'b', text: 'вглубь', depth: 2 }];
+  const rp = defaultRpPreset();
+  patch({ rpPreset: { ...rp, blocks: [...rp.blocks, block('D0', { injectDepth: 0 }), block('D1', { injectDepth: 1 }), block('D3', { injectDepth: 3 })] } });
+  const req = await buildRequest(g.project, g.state, 'мой ход');
+  const order = req.messages.map((m) => ['текст D0', 'текст D1', 'текст D3', 'вглубь', 'ход1', 'ответ1', 'ход2', 'ответ2', 'мой ход', 'записка', 'в хвост'].find((x) => m.content.includes(x))).filter(Boolean);
+  expect(order).toEqual(['ход1', 'ответ1', 'текст D3', 'ход2', 'вглубь', 'ответ2', 'текст D1', 'записка', 'мой ход', 'текст D0', 'в хвост']);
+});
+
+it('карта запроса содержит ровно то, что уходит', async () => {
+  const g = game();
+  const req = await buildRequest(g.project, g.state, 'мой ход');
+  const sent = [req.system, ...req.messages.map((m) => m.content)].join('\n');
+  for (const s of req.trace.segments) expect(sent).toContain(s.content);
+  expect(req.trace.segments.filter((s) => s.label === 'История').length).toBe(4);
+});
+
+it('порядок списка соблюдается и для ролей: system ниже user остаётся ниже', async () => {
+  const rp = defaultRpPreset();
+  const hist = rp.blocks.findIndex((b) => b.dynamic === 'history');
+  const blocks = [...rp.blocks];
+  blocks.splice(hist, 0, block('U', { role: 'user' }), block('S'));
+  patch({ rpPreset: { ...rp, blocks } });
+  const segs = await labels();
+  const i = (l: string) => segs.findIndex((s) => s.label === l);
+  expect(i('S')).toBe(i('U') + 1);
+  expect(segs[i('S')].zone).toBe('before');
+  expect(placeBlocks(blocks, false).get('S')).toBe('before');
+});
+
+it('стрелка перешагивает вставки «на глубине»', () => {
+  const list = [block('a'), block('x', { injectDepth: 2 }), block('b')];
+  expect(moveInFlow(list, 'a', 1).map((b) => b.id)).toEqual(['x', 'b', 'a']);
+  expect(moveInFlow(list, 'b', 1)).toBe(list);
+});
+
+it('выключенное в списке не уходит', async () => {
+  const g = game();
+  g.state.oocNote = 'записка';
+  g.state.authorNotes = [{ id: 'a', text: 'заметка' }];
+  patch({ engineOff: ['ooc', 'notes', 'banwords', 'length', 'language', 'order', 'now', 'reminders'] });
+  const text = JSON.stringify(await buildRequest(g.project, g.state, 'мой ход'));
+  for (const s of ['записка', 'заметка', 'BANNED PHRASES', 'TURN LENGTH', 'Length:', 'LANGUAGE (auth', 'CONTEXT ORDER', 'STATE RIGHT NOW']) expect(text).not.toContain(s);
+  expect(text).toContain('Reply with the story only');
+});
+
+it('план размышления не затирает свой префилл', async () => {
+  const g = game();
+  patch({ guidedThinking: true });
+  expect((await buildRequest(g.project, g.state, 'х')).prefill).toBe('<thinking>\n');
+  patch({ prefill: 'Хорошо:' });
+  let req = await buildRequest(g.project, g.state, 'х');
+  expect(req.prefill).toBe('Хорошо:');
+  expect(req.trace.notes.some((n) => /План размышления/.test(n.what))).toBe(true);
+  patch({ prefill: 'Хорошо:\n<thinking>' });
+  req = await buildRequest(g.project, g.state, 'х');
+  expect(req.prefill).toBe('Хорошо:\n<thinking>');
+  expect(JSON.stringify(req.messages)).toContain('start the reply with one <thinking>');
+});
+
+it('кэш прижимает глубину к ходу и говорит об этом', async () => {
+  const rp = defaultRpPreset();
+  patch({ rpPreset: { ...rp, blocks: [...rp.blocks, block('D3', { injectDepth: 3 })] } });
+  setCachePrompt(true);
+  const g = game();
+  expect((await buildRequest(g.project, g.state, 'х')).trace.notes.some((n) => n.what.includes('«D3» 3 → 1'))).toBe(true);
+});
+
+// ── Контроль модели ──
+const sent: any[] = [];
+function gateway(refuse: (b: any) => string | undefined) {
+  sent.length = 0;
+  vi.stubGlobal('fetch', async (_u: string, init: any) => {
+    if (!init?.body) return new Response('', { status: 404 });
+    const b = JSON.parse(init.body);
+    sent.push(b);
+    const why = refuse(b);
+    if (why) return new Response(JSON.stringify({ error: { message: why } }), { status: 400 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'ок' } }] }), { status: 200 });
+  });
+}
+const ask = (extra = {}) => runCompletion({ system: 's', messages: [{ role: 'user', content: 'u' }], temperature: 0.9, prefill: 'Хорошо:', trace: { segments: [], notes: [] }, ...extra });
+const noPrefill = (b: any) => (b.messages.at(-1).role === 'assistant' ? 'Requests ending with a model turn are not supported' : undefined);
+const last = () => useRequestTrace.getState().last!;
+
+it('Gemini отказалась от префилла: он уходит просьбой, это видно в отчёте', async () => {
+  gateway(noPrefill);
+  expect(await ask()).toBe('ок');
+  expect(sent.length).toBe(2);
+  expect(sent[1].messages.at(-1).content).toContain('Хорошо:');
+  expect(last().outcome).toBe('ok');
+  expect(last().attempts.length).toBe(2);
+  expect(last().sentNotes[0].what).toContain('просьбой');
+  await ask();
+  expect(sent.length).toBe(3);
+});
+
+it('отказ от префилла не поднимает ступень размышления', async () => {
+  useConnection.getState().setConnection({ ...conn, model: 'glm-5.3' });
+  gateway(noPrefill);
+  await ask({ reasoningEffort: 'low' });
+  await ask({ reasoningEffort: 'low' });
+  expect(sent.map((b) => b.reasoning_effort)).toEqual(['low', 'low', 'low']);
+});
+
+it('«не менять мои настройки»: отказ виден, ничего не подменяется и не выучивается', async () => {
+  useModelControl.setState({ strict: true, rules: {} });
+  gateway((b) => ('temperature' in b ? "Unsupported parameter: 'temperature'" : undefined));
+  await expect(ask()).rejects.toThrow(/Unsupported parameter/);
+  expect(sent.length).toBe(1);
+  await expect(ask({ onDelta: () => {} })).rejects.toThrow(/менять его движку запрещено/);
+  expect(sent.length).toBe(2);
+  expect(learnedAbout(connTarget(conn)).sampling).toBe(false);
+  expect(last().outcome).toBe('error');
+});
+
+it('правило модели важнее выученного', async () => {
+  gateway(() => undefined);
+  useModelControl.getState().setRule(connTarget(conn), { prefill: 'never', sampling: 'never', effort: 'never' });
+  await ask({ reasoningEffort: 'high' });
+  expect(sent[0].messages.at(-1).role).toBe('user');
+  expect('temperature' in sent[0] || 'reasoning_effort' in sent[0]).toBe(false);
+  useModelControl.getState().setRule(connTarget(conn), { prefill: 'text', sampling: undefined, effort: 'always' });
+  await ask({ reasoningEffort: 'none' });
+  expect(sent[1].messages.at(-1).content).toContain('Begin your reply');
+  expect(sent[1].temperature).toBe(0.9);
+  expect(sent[1].reasoning_effort).toBe('none');
+});
+
+it('предпросмотр совпадает с тем, что уходит, и ничего не шлёт', async () => {
+  gateway(() => undefined);
+  const g = game();
+  patch({ prefill: 'Хорошо:' });
+  const p = await previewTurn(g.project, g.state, 'мой ход');
+  expect(sent.length).toBe(0);
+  expect(p.body.messages.at(-1)).toEqual({ role: 'assistant', content: 'Хорошо:' });
+  expect(p.notes).toEqual([]);
+});
+
+it('свой пресет из файла переживает перезагрузку без чужих блоков', () => {
+  const own = { id: 'p', name: 'Мой', blocks: [block('роль', { builtinKey: 'rp_identity' }), block('своё')] };
+  const [back] = normalizeAltPresets(JSON.parse(JSON.stringify([importOwnPreset(own, 'rp')])));
+  expect(back.preset.blocks.map((b) => b.name)).toEqual(['роль', 'своё']);
+});
+
+it('отказ от префилла в потоке чинится одним повтором, поток остаётся', async () => {
+  sent.length = 0;
+  vi.stubGlobal('fetch', async (_u: string, init: any) => {
+    if (!init?.body) return new Response('', { status: 404 });
+    const b = JSON.parse(init.body);
+    sent.push(b);
+    if (noPrefill(b)) return new Response(JSON.stringify({ error: { message: noPrefill(b) } }), { status: 400 });
+    return new Response('data: {"choices":[{"delta":{"content":"ок"}}]}\n\ndata: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  });
+  expect(await ask({ onDelta: () => {} })).toBe('ок');
+  expect(sent.map((b) => b.stream)).toEqual([true, true]);
+  expect(sent[1].messages.at(-1).content).toContain('Хорошо:');
+});
+
+it('в РП не уходит список ассетов новеллы; недостающий блок выключается галочкой', async () => {
+  const g = game();
+  const rp = defaultRpPreset();
+  patch({ rpPreset: { ...rp, blocks: rp.blocks.filter((b) => b.dynamic !== 'state') } });
+  let req = await buildRequest(g.project, g.state, 'х');
+  expect(req.system).not.toContain('ASSET MANIFEST');
+  expect(req.trace.notes.find((n) => n.what.startsWith('Добавлены блоки'))?.what).toContain('Статы и сцена');
+  patch({ rpPreset: { ...rp, blocks: rp.blocks.map((b) => (b.dynamic === 'state' ? { ...b, enabled: false } : b)) } });
+  req = await buildRequest(g.project, g.state, 'х');
+  expect(req.trace.notes.some((n) => n.what.startsWith('Добавлены блоки'))).toBe(false);
+});

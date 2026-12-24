@@ -565,7 +565,7 @@ export function normalizeRuntimeState(raw: any, project: Project): RuntimeState 
     authorNotes: Array.isArray(raw.authorNotes)
       ? raw.authorNotes
           .filter((n: any) => n && typeof n.text === 'string')
-          .map((n: any) => ({ id: typeof n.id === 'string' ? n.id : uid('note'), text: n.text }))
+          .map((n: any) => ({ id: typeof n.id === 'string' ? n.id : uid('note'), text: n.text, ...(n.depth >= 1 ? { depth: Math.floor(n.depth) } : {}) }))
       : str(raw.authorNote).trim()
         ? [{ id: uid('note'), text: str(raw.authorNote) }]
         : [],

@@ -4,6 +4,7 @@ import { useLang } from '../../../shared/i18n';
 import { uid } from '../../../shared/utils';
 import { usePlayerStore } from '../playerStore';
 import { useGlobalNotes } from '../../../shared/globalNotes';
+import { usePresetSettings } from '../../../ai/presetSettings';
 import type { AuthorNote } from '../../../shared/types';
 import { TokenBadge } from '../../../shared/TokenBadge';
 
@@ -27,6 +28,7 @@ export function AuthorNotesPanel({ open, onClose }: { open: boolean; onClose: ()
   const setGlobalNotes = useGlobalNotes((s) => s.setNotes);
   const notes = tab === 'project' ? projectNotes : globalNotes;
   const setNotes = tab === 'project' ? setProjectNotes : setGlobalNotes;
+  const engineOff = usePresetSettings((s) => s.settings.engineOff) ?? [];
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState<string | null>(null);
   if (!open) return null;
@@ -60,6 +62,13 @@ export function AuthorNotesPanel({ open, onClose }: { open: boolean; onClose: ()
 
   return (
     <Modal open={open} onClose={onClose} title={L('Авторские заметки для ИИ', "AI author's notes")}>
+      {engineOff.some((k) => k === 'ooc' || k === 'notes') && (
+        <p className="text-xs text-amber-300 mb-3">
+          {L('Сейчас не отправляются: ', 'Not being sent: ')}
+          {[engineOff.includes('ooc') && L('OOC-записка', 'OOC note'), engineOff.includes('notes') && L('авторские заметки', "author's notes")].filter(Boolean).join(', ')}
+          {L('. Включаются галочкой в пресете.', '. Turn them on in the preset.')}
+        </p>
+      )}
       {/* НЕВИДИМАЯ OOC-ЗАПИСКА — первым делом, а не в конце списка: из всего, что
           есть в этой панели, она действует строже всего, и искать её под списком
           заметок было бы странно. */}
@@ -94,8 +103,8 @@ export function AuthorNotesPanel({ open, onClose }: { open: boolean; onClose: ()
         </div>
         <p className="text-[11px] text-gray-500 mt-1.5">
           {L(
-            'Чем короче, тем строже исполняется: это не место для описаний мира — для них есть лор и заметки ниже, у которых настраивается глубина.',
-            'The shorter, the better obeyed: not a place for world description — that is what the lore and the notes below are for.'
+            'Чем короче, тем строже исполняется: это не место для описаний мира — для них есть лор и заметки ниже, у которых можно выбрать место.',
+            'The shorter, the better obeyed: not a place for world description — that is what the lore and the notes below are for (their place is adjustable).'
           )}
         </p>
       </div>
@@ -121,8 +130,8 @@ export function AuthorNotesPanel({ open, onClose }: { open: boolean; onClose: ()
       <p className="text-xs text-gray-500 mb-3">
         {tab === 'project'
           ? L(
-              'Заметки этой истории — живут в её сейве. Каждая запись инжектится перед вашим ходом, пока не удалите. Подтверждённую запись нельзя случайно изменить: жмите «Редактировать».',
-              "Notes for this story only — stored in its save. Each note is injected before your move until removed. A confirmed note is locked from accidental edits: press Edit."
+              'Заметки этой истории — живут в её сейве. Каждая уходит в каждый ход, пока не удалите; место выбирается у самой записи. Подтверждённую запись нельзя случайно изменить: жмите «Редактировать».',
+              "Notes for this story only — stored in its save. Each note is sent every turn until removed; pick its place on the note itself. A confirmed note is locked from accidental edits: press Edit."
             )
           : L(
               'Универсальные заметки — действуют во ВСЕХ ваших историях (хранятся в браузере). Сюда — постоянные правила подачи: «не пиши за меня», «больше диалогов», «без пафоса».',
@@ -161,7 +170,21 @@ export function AuthorNotesPanel({ open, onClose }: { open: boolean; onClose: ()
                   </button>
                 </div>
               </div>
-              <div className="flex justify-end -mt-1 mb-1">
+              <div className="flex justify-between items-center -mt-1 mb-1 gap-2">
+                <select
+                  className="input !py-0.5 !px-1.5 !w-auto text-xs"
+                  aria-label={L('Место заметки в запросе', 'Note position')}
+                  value={n.depth ?? ''}
+                  onChange={(e) => setNotes(notes.map((x) => (x.id === n.id ? { ...x, depth: Number(e.target.value) || undefined } : x)))}
+                >
+                  <option value="">{L('После хода (строже всего)', 'After your move (strictest)')}</option>
+                  <option value="1">{L('Перед ходом', 'Before your move')}</option>
+                  {[...new Set([2, 3, 4, 6, 8, 10, ...(n.depth && n.depth > 1 ? [n.depth] : [])])].map((d) => (
+                    <option key={d} value={d}>
+                      {L(`Глубина ${d}`, `Depth ${d}`)}
+                    </option>
+                  ))}
+                </select>
                 <TokenBadge text={editing ? drafts[n.id] || '' : n.text} />
               </div>
               {editing ? (

@@ -121,6 +121,10 @@ export function stripThinkingBlocks(raw: string): string {
 // (одинокая «*», открывающая курсив) убирать нельзя — разметка останется
 // незакрытой. Отличить одно от другого может только автор, поэтому решает
 // настройка, а здесь только механика.
+/** Видимая часть префилла: хвост с тегом размышления вырежет разбор плана. */
+export function visiblePrefill(prefill?: string): string | undefined {
+  return prefill?.split(/<think/i)[0];
+}
 export function dropPrefill(text: string, prefill?: string): string {
   const p = prefill?.trim();
   if (!p) return text;

@@ -11,6 +11,8 @@ import { getConnection } from '../connection';
 import { logEvent } from '../../shared/logStore';
 import { pushToast } from '../../shared/toast';
 import { estimateTokens } from '../../shared/utils';
+import { isBlocked, mayAdapt, ruleFor, strictMode } from '../modelControl';
+import { beginTrace, updateTrace, type Attempt, type EngineNote, type RequestTrace, type TraceHandle } from '../requestTrace';
 import { ContextOverflowError, gatewayKey, isProxyErrorReply, learnOverflow, overflowMessage, parseContextOverflow } from '../gatewayLimit';
 
 export interface CompletionRequest {
@@ -32,6 +34,9 @@ export interface CompletionRequest {
   // Ход рассказчика: если ответ обрежется по потолку, сказать игроку прямо (тостом),
   // а не только в журнале. У служебных запросов (саммари, сводка) свои сообщения.
   reportCut?: boolean;
+  // Карта запроса от сборщика — для панели «Что уходит модели». Есть только у хода.
+  trace?: RequestTrace;
+  traceHandle?: TraceHandle;
   // На что запрос — для журнала расхода («Ход», «Свёртка памяти», «Game Master»…).
   purpose?: string;
   // Глубина размышления reasoning-моделей → reasoning_effort. Меньше = быстрее.
@@ -358,7 +363,7 @@ function samplingFields(req: CompletionRequest, target: string): Record<string, 
   if (req.disableNativeThinking && DEEPSEEK_RE.test(target) && !noThinkingField.has(target)) {
     out.thinking = { type: 'disabled' };
   }
-  if (noSampling.has(target)) return out;
+  if (isBlocked(target, 'sampling', noSampling.has(target))) return out;
   out.temperature = req.temperature;
   if (typeof req.topP === 'number') out.top_p = req.topP;
   if (typeof req.frequencyPenalty === 'number') out.frequency_penalty = req.frequencyPenalty;
@@ -382,6 +387,7 @@ function learnParams(target: string, model: string, errText: string): boolean {
   if (
     /temperature|top_p|(frequency|presence)_penalty/i.test(errText) &&
     /unsupported|not support|does ?n[o']t support|deprecated|not (allowed|permitted)|unknown|unrecognized|only the default/i.test(errText) &&
+    mayAdapt(target, 'sampling') &&
     !noSampling.has(target)
   ) {
     noSampling.add(target);
@@ -481,6 +487,15 @@ function providerHttpError(status: number, bodyText: string): Error {
     return new Error(`Провайдер вернул ${status}: ${hint}${tail}${detail ? `\nОтвет провайдера: ${detail}` : ''}`);
   }
   return new Error(`Провайдер вернул ${status}${detail ? `: ${detail}` : ''}`);
+}
+
+// Модель отказала, а менять запрос игрок запретил: называем причину и место, где
+// это решается, вместо общей догадки «проверьте параметры».
+function refusedAsSet(errText: string): Error {
+  return new Error(
+    `Модель не приняла запрос в таком виде, а менять его движку запрещено (☰ → «Что уходит модели» → «Контроль модели»).\n` +
+      `Ответ шлюза: ${providerMessage(errText) || '400 без пояснения'}`
+  );
 }
 
 // Пустые сообщения — частая причина 400 («content must not be empty») у Anthropic,
@@ -754,6 +769,10 @@ function isThinkingRequiredError(text: string): boolean {
 // medium → high (из доступных ступеней это следующая вверх).
 function effortFor(target: string, effort: string | undefined): string | undefined {
   // «Всегда думающей» ступень не слать нельзя: без неё она берёт дефолт — max.
+  // Слово игрока важнее догадок: «никогда» — не шлём, «всегда» — ровно выбранное.
+  const rule = ruleFor(target, 'effort');
+  if (rule === 'never') return undefined;
+  if (rule === 'always' || strictMode()) return effort;
   if (noEffortTargets.has(target) && !alwaysThinks(target)) return undefined;
   if (!effort || !alwaysThinks(target)) return effort;
   // 'none' такая модель всё равно не примет, а МОЛЧАТЬ нельзя: без параметра она
@@ -783,6 +802,7 @@ const thinkOffNo = loadLsSet(THINK_OFF_NO_LS_KEY);
 const OFF_FIELD_KEYS = ['reasoning', 'thinking', 'chat_template_kwargs'] as const;
 
 function offFields(target: string, effort: string | undefined): Record<string, unknown> {
+  if (!mayAdapt(target, 'effort')) return {};
   if (effort !== 'none' || !ALWAYS_THINK_PATTERNS.test(target) && !alwaysThinkTargets.has(target)) return {};
   if (thinkOffNo.has(target) || GEMINI3_RE.test(target)) return {};
   return {
@@ -866,7 +886,153 @@ export function modelTakesPrefill(model?: string): boolean {
   const conn = getConnection();
   const base = (conn.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, '');
   const name = model || conn.model || '';
-  return !name || !noPrefillTargets.has(targetKey(base, name));
+  return !name || prefillRouteOf(targetKey(base, name)) === 'real';
+}
+
+/** Как префилл доедет до модели: ходом ассистента, просьбой в конце или никак. */
+export type PrefillRoute = 'real' | 'text' | 'off';
+function prefillRouteOf(target: string): PrefillRoute {
+  const rule = ruleFor(target, 'prefill');
+  if (rule === 'text' || rule === 'never') return rule === 'text' ? 'text' : 'off';
+  return isBlocked(target, 'prefill', noPrefillTargets.has(target)) ? 'text' : 'real';
+}
+export function prefillRoute(): PrefillRoute {
+  const conn = getConnection();
+  return prefillRouteOf(connTarget(conn));
+}
+
+/** Ключ модели в правилах и в выученном: адрес + имя. */
+export function connTarget(conn: ApiConnection, model = conn.model): string {
+  return targetKey((conn.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, ''), model || '');
+}
+
+/** Что движок выучил про модель — для панели контроля. */
+export function learnedAbout(target: string): { prefill: boolean; sampling: boolean; effort: boolean; alwaysThinks: boolean } {
+  return {
+    prefill: noPrefillTargets.has(target),
+    sampling: noSampling.has(target),
+    effort: noEffortTargets.has(target) && !alwaysThinks(target),
+    alwaysThinks: alwaysThinks(target) && !thinkOffOk.has(target),
+  };
+}
+
+// Отказ именно из-за хвостового хода ассистента (наш префилл).
+function isPrefillRejection(errText: string): boolean {
+  return /prefill|model turn|ending with (a |an )?(model|assistant)|last message.*(user|assistant)|must end with/i.test(errText);
+}
+
+// Префилл самого движка: открывающий тег. Просьбой его слать незачем — ту же
+// инструкцию модель уже получила текстом.
+const isEngineTag = (p = '') => /^\s*<(thinking|state)>\s*$/.test(p);
+
+// Модель отвергла ход ассистента в конце: запоминаем и говорим об этом вслух.
+function prefillRefused(target: string, model: string, prefill: string) {
+  rememberNoPrefill(target);
+  logEvent('warn', 'llm', `Модель «${model}» не поддерживает настоящий префилл (запрос не может заканчиваться ходом модели) — дальше он уходит ей просьбой в конце запроса.`);
+  if (!isEngineTag(prefill)) {
+    pushToast('info', `«${model}» не принимает настоящий префилл — он уходит просьбой в конце запроса. Изменить: ☰ → «Что уходит модели».`);
+  }
+}
+
+// Сообщения запроса с учётом того, как слать префилл. Модели, которая не принимает
+// ход ассистента в конце (Gemini), он уходит просьбой: слабее настоящего, но лучше,
+// чем молча потерять. Отключается в «Контроле модели».
+function openAiMessages(req: CompletionRequest, target: string): { messages: { role: string; content: unknown }[]; prefill: string } {
+  // Пустая системная часть — законный случай: метод обработки «одним сообщением»
+  // складывает её в первое user-сообщение. Слать пустой system нельзя, часть
+  // шлюзов на нём отвечает 400 («content must not be empty»).
+  const messages: { role: string; content: unknown }[] = [
+    ...(req.system.trim() ? [{ role: 'system', content: req.system }] : []),
+    ...sanitizeMessages(req.messages).map((m) => ({ role: m.role, content: m.content })),
+  ];
+  const route = req.prefill?.trim() ? prefillRouteOf(target) : 'off';
+  if (route === 'text' && !isEngineTag(req.prefill)) {
+    const ask = `Begin your reply with exactly this text, then continue from it without any comment:\n${req.prefill}`;
+    const last = messages[messages.length - 1];
+    if (last?.role === 'user') last.content = `${last.content}\n\n${ask}`;
+    else messages.push({ role: 'user', content: ask });
+  }
+  if (req.attachments?.length) attachImagesOpenAi(messages, req.attachments);
+  const prefill = route === 'real' ? req.prefill! : '';
+  if (prefill) messages.push({ role: 'assistant', content: prefill });
+  return { messages, prefill };
+}
+
+/** Тело запроса, каким оно уйдёт с первой попытки (без модели и сообщений). */
+function openAiParams(req: CompletionRequest, target: string, effort = effortFor(target, req.reasoningEffort), off = offFields(target, req.reasoningEffort)): Record<string, unknown> {
+  return {
+    ...(effort ? { reasoning_effort: effort } : {}),
+    ...samplingFields(req, target),
+    ...off,
+    ...(req.stop?.length ? { stop: req.stop } : {}),
+  };
+}
+
+// ЧЕМ ОТПРАВЛЕННОЕ ОТЛИЧАЕТСЯ ОТ НАСТРОЕННОГО. Сравниваем просьбу с телом, которое
+// реально ушло, а не собираем заметки по веткам починок: так ни одна подстройка,
+// в том числе будущая, не останется незамеченной.
+export function describeChanges(req: CompletionRequest, body: Record<string, any>, target: string): EngineNote[] {
+  const out: EngineNote[] = [];
+  const by = (key: 'prefill' | 'sampling' | 'effort') =>
+    ruleFor(target, key) ? 'Так вы выбрали в «Контроле модели».' : 'Модель отказалась это принимать, движок запомнил отказ.';
+  const fix = 'Вкладка «Контроль модели»: там это можно включить обратно.';
+  const last = body.messages?.[body.messages.length - 1];
+  if (req.prefill?.trim() && !isEngineTag(req.prefill) && last?.role !== 'assistant') {
+    const asText = prefillRouteOf(target) === 'text';
+    out.push({ what: asText ? 'Префилл ушёл просьбой в конце запроса' : 'Префилл не отправлен', why: by('prefill'), fix });
+  }
+  const lost = (
+    [
+      ['температура', req.temperature, 'temperature'],
+      ['top_p', req.topP, 'top_p'],
+      ['штраф за частоту', req.frequencyPenalty, 'frequency_penalty'],
+      ['штраф за присутствие', req.presencePenalty, 'presence_penalty'],
+    ] as const
+  ).filter(([, want, key]) => want !== undefined && !(key in body));
+  if (lost.length) out.push({ what: `Не отправлено: ${lost.map(([n, v]) => `${n} ${v}`).join(', ')}`, why: by('sampling'), fix });
+  if (req.reasoningEffort !== body.reasoning_effort && req.reasoningEffort) {
+    out.push({
+      what: `Глубина размышления: выбрано ${req.reasoningEffort}, ушло ${body.reasoning_effort ?? 'без параметра'}`,
+      why: ruleFor(target, 'effort') ? by('effort') : 'Выбранную ступень эта модель, по данным движка, не принимает.',
+      fix,
+    });
+  }
+  if (hasOffFields(body) && !req.disableNativeThinking) {
+    out.push({ what: 'Добавлены поля, выключающие размышление', why: 'Выбрано «Выкл», а модель из тех, что думают всегда.', fix });
+  }
+  if (req.disableNativeThinking && DEEPSEEK_RE.test(target) && !('thinking' in body)) {
+    out.push({ what: 'Поле «выключить думалку» не отправлено', why: 'Шлюз его не принял.', fix: '«Забыть выученное» ниже — движок попробует снова.' });
+  }
+  if (req.onDelta && !body.stream) {
+    out.push({ what: 'Ответ пришёл целиком, без стриминга', why: 'Потоковый запрос не удался, движок повторил его обычным.' });
+  }
+  if (req.attachments?.length && !body.messages?.some((m: any) => Array.isArray(m.content))) {
+    out.push({ what: 'Картинка не отправлена', why: 'Модель не принимает изображения.' });
+  }
+  return out;
+}
+
+/** Черновик тела запроса — для предпросмотра. В сеть ничего не уходит. */
+export function previewRequest(req: CompletionRequest): { body: Record<string, any>; notes: EngineNote[] } {
+  const conn = getConnection();
+  const target = connTarget(conn);
+  const shaped = postProcessPrompt(req.system, req.messages, getPresetSettings().promptProcessing, req.names || {});
+  const r = { ...req, ...shaped };
+  const body = { model: conn.model, messages: openAiMessages(r, target).messages, ...(req.onDelta ? { stream: true } : {}), ...openAiParams(r, target) };
+  return { body, notes: describeChanges(r, body, target) };
+}
+
+// Каждая попытка — в карту запроса: тело как ушло, код ответа, текст отказа.
+async function traced(req: CompletionRequest, target: string, body: Record<string, any>, send: () => Promise<Response>): Promise<Response> {
+  const h = req.traceHandle;
+  if (!h) return send();
+  const attempt: Attempt = { body };
+  updateTrace(h, { attempts: [...h.attempts, attempt] });
+  const res = await send();
+  attempt.status = res.status;
+  if (!res.ok) attempt.error = providerMessage(await res.clone().text().catch(() => ''));
+  updateTrace(h, { attempts: [...h.attempts], sentNotes: describeChanges(req, body, target) });
+  return res;
 }
 
 // Семейство «многословно думающих» (GLM-5.x, Kimi, R1…), даже если родную
@@ -885,6 +1051,9 @@ export function modelAlwaysThinks(model?: string): boolean {
   const name = model || conn.model || '';
   if (!name) return false;
   const t = targetKey(base, name);
+  const plan = ruleFor(t, 'plan');
+  if (plan) return plan === 'native';
+  if (strictMode()) return false;
   // Провайдер умеет выключать её думалку — для движка она больше не «всегда думающая».
   return alwaysThinks(t) && !thinkOffOk.has(t);
 }
@@ -894,12 +1063,6 @@ function rememberNoPrefill(key: string): void {
   noPrefillTargets.add(key);
   saveLsSet(NO_PREFILL_LS_KEY, noPrefillTargets);
 }
-
-// НАСТОЯЩИЙ префилл — это ход ассистента в конце запроса, который модель
-// продолжает. Подменять его инструкцией «начни ответ с …» нельзя: это уже не
-// префилл, а просьба, которую модель вольна проигнорировать. Поэтому там, где
-// шлюз такой запрос отвергает, префилл ОТКЛЮЧАЕТСЯ для этой модели — честно и
-// заметно (тост + лог), а не подделывается.
 
 // Сколько символов уехало в запросе — для калибровки счёта токенов (см.
 // tokenCalibration.ts). Картинки-вложения не считаем: их токены считаются иначе.
@@ -919,38 +1082,18 @@ const openAiCompatible: Provider = {
   async complete(conn, apiKey, req) {
     const base = (conn.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, '');
     const model = requireModel(req.model || conn.model);
-    // Пустая системная часть — законный случай: метод обработки «одним сообщением»
-    // складывает её в первое user-сообщение. Слать пустой system нельзя, часть
-    // шлюзов на нём отвечает 400 («content must not be empty»).
-    const messages: { role: string; content: unknown }[] = [
-      ...(req.system.trim() ? [{ role: 'system', content: req.system }] : []),
-      ...sanitizeMessages(req.messages),
-    ];
-    if (req.attachments?.length) attachImagesOpenAi(messages, req.attachments);
-    // Префилл шлём ходом ассистента — как и положено. Не шлём только той модели,
-    // которая уже ответила на него отказом (см. noPrefillTargets).
     const target = targetKey(base, model);
-    let prefill = req.prefill?.trim() && !noPrefillTargets.has(target) ? req.prefill : '';
-    if (prefill) messages.push({ role: 'assistant', content: prefill });
+    const { messages, prefill } = openAiMessages(req, target);
     // Ход рассказчика: насколько начало запроса совпало с прошлым (для кэша).
     if (req.reportCut) probePrefix(model, messages);
-    // Ступень размышления — уже пригодная для этой модели (см. effortFor).
-    const effort = effortFor(target, req.reasoningEffort);
-    const body: Record<string, unknown> = {
-      model,
-      messages,
-      ...(effort ? { reasoning_effort: effort } : {}),
-      ...samplingFields(req, target),
-      ...offFields(target, req.reasoningEffort),
-      ...(req.stop?.length ? { stop: req.stop } : {}),
-    };
+    const body: Record<string, unknown> = { model, messages, ...openAiParams(req, target) };
     let offSent = hasOffFields(body);
-    const post = (b: Record<string, unknown>) => (noteSentEffort(model, req.reasoningEffort, b.reasoning_effort as string | undefined), apiFetch(`${base}/chat/completions`, {
+    const post = (b: Record<string, unknown>) => (noteSentEffort(model, req.reasoningEffort, b.reasoning_effort as string | undefined), traced(req, target, b, () => apiFetch(`${base}/chat/completions`, {
         method: 'POST',
         signal: req.signal,
         headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify(b),
-      }));
+      })));
     let res = await withRetry(() => post(body), req.signal);
     // Адаптация под капризы шлюзов: параметры вне базового набора OpenAI-совместимые
     // провайдеры принимают по-разному. На 400 пробуем починить тело и повторить ОДИН раз:
@@ -968,11 +1111,15 @@ const openAiCompatible: Provider = {
           `~${Math.round(JSON.stringify(body).length / 4)} ток.`,
         providerMessage(errText)
       );
+      // Отказ из-за префилла к ступени размышления отношения не имеет. Раньше он
+      // попадал и в её починку: у «всегда думающих» ступень навсегда поднималась до
+      // high, хотя модель жаловалась совсем на другое.
+      const prefillRejected = !!prefill && isPrefillRejection(errText);
       const b2 = { ...body };
       let fixes: string[] = [];
       // Отказ мог быть из-за полей выключения думалки: убираем все разом (какое из
       // них не понравилось, по тексту не понять) и запоминаем — ступень остаётся.
-      if (hasOffFields(b2)) {
+      if (hasOffFields(b2) && !prefillRejected) {
         dropOffFields(b2);
         offSent = false;
         rejectThinkOff(target, model);
@@ -996,7 +1143,9 @@ const openAiCompatible: Provider = {
             'думалка модели включена, штрафы за повтор и температура на ней могут не действовать.'
         );
       }
-      if (b2.reasoning_effort === 'xhigh' && /xhigh|thinking[_ ]?level|reason/i.test(errText)) {
+      if (prefillRejected || !mayAdapt(target, 'effort')) {
+        // ступень не трогаем
+      } else if (b2.reasoning_effort === 'xhigh' && /xhigh|thinking[_ ]?level|reason/i.test(errText)) {
         // xhigh не принят (шлюз не пропускает или у модели его нет) — high, и запоминаем.
         rememberNoXhigh(target);
         b2.reasoning_effort = 'high';
@@ -1043,7 +1192,9 @@ const openAiCompatible: Provider = {
       // Reasoning-модели (o-series, gpt-5 и их клоны на шлюзах) принимают только
       // temperature = 1 и отвечают 400 на любое другое значение.
       learnParams(target, model, errText);
-      if (noSampling.has(target) && 'temperature' in b2) {
+      if (!mayAdapt(target, 'sampling')) {
+        // выборку не трогаем
+      } else if (noSampling.has(target) && 'temperature' in b2) {
         for (const k of SAMPLING_KEYS) delete b2[k];
         fixes.push('без температуры и штрафов');
       } else if (/temperature/i.test(errText) && 'temperature' in b2) {
@@ -1053,25 +1204,9 @@ const openAiCompatible: Provider = {
       // Шлюз не принимает запрос, оканчивающийся ходом ассистента (наш префилл).
       // Повторяем без него, перенеся смысл префилла в инструкцию последнего хода
       // игрока, и запоминаем шлюз — дальше сразу шлём в этой форме.
-      if (
-        prefill &&
-        /model turn|ending with (a |an )?(model|assistant)|last message.*(user|assistant)|must end with/i.test(errText)
-      ) {
-        rememberNoPrefill(targetKey(base, model));
-        logEvent(
-          'warn',
-          'llm',
-          `Модель «${model}» не поддерживает настоящий префилл (запрос не может заканчиваться ходом ` +
-            'модели). Префилл отключён для неё — подделывать его инструкцией не будем. На других ' +
-            'моделях этого провайдера префилл продолжит работать.'
-        );
-        pushToast(
-          'error',
-          `Модель «${model}» не поддерживает префилл — он отключён для неё. Возьмите модель с поддержкой префилла или снимите его в пресете.`
-        );
-        // Тот же запрос, но без хвостового хода ассистента. Ничего взамен не
-        // подставляем: формат и так задан ремайндером в конце хода игрока.
-        const msgs2 = messages.filter((m) => !(m.role === 'assistant' && m.content === prefill));
+      if (prefillRejected && mayAdapt(target, 'prefill')) {
+        prefillRefused(target, model, prefill);
+        const msgs2 = openAiMessages(req, target).messages;
         res = await post({ ...b2, messages: msgs2 });
         if (!res.ok) throw providerHttpError(res.status, await res.text().catch(() => errText));
         const data = await res.json();
@@ -1083,11 +1218,7 @@ const openAiCompatible: Provider = {
       // Модель не умеет картинки — повторяем без вложений: пусть ответит хотя бы
       // по текстовой пометке «герой прислал фото», а не роняет всю переписку.
       if (req.attachments?.length && /image|vision|multimodal|content.*type|unsupported/i.test(errText)) {
-        const plain = [{ role: 'system', content: req.system }, ...sanitizeMessages(req.messages)] as {
-          role: string;
-          content: unknown;
-        }[];
-        if (prefill) plain.push({ role: 'assistant', content: prefill });
+        const plain = openAiMessages({ ...req, attachments: undefined }, target).messages;
         logEvent('warn', 'llm', 'Модель не приняла картинку — повторяю запрос без вложения');
         res = await post({ ...b2, messages: plain });
         if (res.ok) {
@@ -1106,7 +1237,10 @@ const openAiCompatible: Provider = {
             `\nОтвет провайдера: ${providerMessage(errText)}`
         );
       }
-      if (!fixes.length) throw providerHttpError(400, errText);
+      if (!fixes.length) {
+        if (strictMode() || ruleFor(target, 'prefill') || ruleFor(target, 'sampling') || ruleFor(target, 'effort')) throw refusedAsSet(errText);
+        throw providerHttpError(400, errText);
+      }
       logEvent('info', 'llm', `HTTP 400 — повторяю (${fixes.join(', ')})`);
       res = await post(b2);
       if (!res.ok) throw providerHttpError(res.status, await res.text().catch(() => errText));
@@ -1149,43 +1283,42 @@ const openAiCompatible: Provider = {
   async completeStream(conn, apiKey, req, onDelta) {
     const base = (conn.baseUrl || DEFAULT_OPENAI_BASE).replace(/\/$/, '');
     const model = requireModel(req.model || conn.model);
-    const messages: { role: string; content: unknown }[] = [
-      ...(req.system.trim() ? [{ role: 'system', content: req.system }] : []),
-      ...sanitizeMessages(req.messages),
-    ];
-    if (req.attachments?.length) attachImagesOpenAi(messages, req.attachments);
     const target = targetKey(base, model);
-    const prefill = req.prefill?.trim() && !noPrefillTargets.has(target) ? req.prefill : '';
-    if (prefill) messages.push({ role: 'assistant', content: prefill });
+    let { messages, prefill } = openAiMessages(req, target);
     if (req.reportCut) probePrefix(model, messages);
     // Та же поправка ступени, что и в обычном пути: «всегда думающая» модель
     // отвергла бы 'none'/'medium', а откат на обычный запрос стоил бы лишнего
     // круга. Один раз узнав про модель (в complete), дальше шлём сразу верное.
     const effort = effortFor(target, req.reasoningEffort);
     let off = offFields(target, req.reasoningEffort);
-    const postStream = (e: string | undefined) => (noteSentEffort(model, req.reasoningEffort, e), withRetry(() =>
-        apiFetch(`${base}/chat/completions`, {
-          method: 'POST',
-          signal: req.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'text/event-stream',
-            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-          },
-          body: JSON.stringify({
-            model,
-            messages,
-            stream: true,
-            // Цифры запроса (usage) в последнем кадре — по ним калибруется счёт
-            // токенов. Шлюз, который этого поля не знает, запоминаем и больше не просим.
-            ...(noStreamUsage.has(target) ? {} : { stream_options: { include_usage: true } }),
-            ...(e ? { reasoning_effort: e } : {}),
-            ...samplingFields(req, target),
-            ...off,
-            ...(req.stop?.length ? { stop: req.stop } : {}),
-          }),
-        }), req.signal
-      ));
+    const postStream = (e: string | undefined) => {
+      noteSentEffort(model, req.reasoningEffort, e);
+      const body = {
+        model,
+        messages,
+        stream: true,
+        // Цифры запроса (usage) в последнем кадре — по ним калибруется счёт
+        // токенов. Шлюз, который этого поля не знает, запоминаем и больше не просим.
+        ...(noStreamUsage.has(target) ? {} : { stream_options: { include_usage: true } }),
+        ...openAiParams(req, target, e ?? '', off),
+      };
+      return withRetry(
+        () =>
+          traced(req, target, body, () =>
+            apiFetch(`${base}/chat/completions`, {
+              method: 'POST',
+              signal: req.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'text/event-stream',
+                ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+              },
+              body: JSON.stringify(body),
+            })
+          ),
+        req.signal
+      );
+    };
     let res = await postStream(effort);
     if (res.status === 400 && !noStreamUsage.has(target)) {
       const t = await res.clone().text().catch(() => '');
@@ -1195,13 +1328,18 @@ const openAiCompatible: Provider = {
         res = await postStream(effort);
       }
     }
+    // Не принял настоящий префилл (Gemini) — шлём просьбой, оставаясь в потоке.
+    if (res.status === 400 && prefill && mayAdapt(target, 'prefill') && isPrefillRejection(await res.clone().text().catch(() => ''))) {
+      prefillRefused(target, model, prefill);
+      ({ messages, prefill } = openAiMessages(req, target));
+      res = await postStream(effort);
+    }
     // Не принял температуру или имя потолка — чиним здесь же, оставаясь в потоке.
     if (res.status === 400 && learnParams(target, model, await res.clone().text().catch(() => ''))) {
       res = await postStream(effort);
     }
     // Не принял выключение думалки — убираем его и переспрашиваем потоком же.
-    if (res.status === 400 && hasOffFields(off)) {
-      await res.text().catch(() => '');
+    if (res.status === 400 && hasOffFields(off) && !(prefill && isPrefillRejection(await res.clone().text().catch(() => '')))) {
       off = {};
       rejectThinkOff(target, model);
       res = await postStream(effort);
@@ -1214,7 +1352,7 @@ const openAiCompatible: Provider = {
     // показать, что модель жива. Уронив его, мы меняли «видно, как идёт работа»
     // на «пустой экран вдвое дольше»: сначала неудачный запрос, потом ещё один,
     // молчащий до самого конца. Дешевле починить параметр и остаться в потоке.
-    if (res.status === 400 && effort) {
+    if (res.status === 400 && effort && mayAdapt(target, 'effort') && !(prefill && isPrefillRejection(await res.clone().text().catch(() => '')))) {
       const errText = await res.text().catch(() => '');
       if (isThinkingRequiredError(errText)) {
         rememberAlwaysThink(target);
@@ -1248,6 +1386,8 @@ const openAiCompatible: Provider = {
       // Ключ, оплата, доступ, лимит: обычный запрос получит тот же отказ. Повторять —
       // только тратить время и попытки у лимита.
       if ([401, 402, 403, 429].includes(res.status)) throw providerHttpError(res.status, await res.text().catch(() => ''));
+      // «Ровно как настроено»: обычный путь послал бы то же самое ещё раз.
+      if (res.status === 400 && strictMode()) throw refusedAsSet(await res.text().catch(() => ''));
       // Всё остальное чинит обычный путь (префилл, вложения, лимиты токенов) —
       // там эти починки уже написаны, дублировать их здесь незачем.
       throw new StreamNotStarted(`Поток не открылся: HTTP ${res.status}`);
@@ -1602,6 +1742,7 @@ export async function runCompletion(req: CompletionRequest): Promise<string> {
     req.onDelta ? 'поток' : null,
   ].filter(Boolean).join(', ');
   logEvent('info', 'llm', `Запрос → ${conn.provider} · ${model} · ~${Math.round(reqChars / 4)} ток.${flags ? ` · ${flags}` : ''}`);
+  if (req.trace) req = { ...req, traceHandle: beginTrace(req.trace, model, conn.baseUrl) };
   const started = Date.now();
   try {
     const provider = getProvider(conn.provider);
@@ -1630,10 +1771,12 @@ export async function runCompletion(req: CompletionRequest): Promise<string> {
       if (ov) throw new ContextOverflowError(`${overflowMessage(ov)}\nОтвет шлюза: ${text.slice(0, 600)}`, ov);
       throw new Error(`Шлюз вернул ошибку вместо ответа модели:\n${text.slice(0, 800)}`);
     }
+    updateTrace(req.traceHandle, { outcome: 'ok' });
     logEvent('info', 'llm', `Ответ получен за ${Date.now() - started} мс (${out.length} симв.)`);
     noteSpend(req.purpose || (req.reportCut ? 'Ход рассказчика' : 'Прочее'), model, freshUsage(started), await sentSize);
     return out;
   } catch (e) {
+    updateTrace(req.traceHandle, { outcome: 'error', error: (e as Error)?.name === 'AbortError' ? 'Отменено' : (e as Error)?.message });
     // Отказ по размеру — запоминаем счёт шлюза: следующая сборка уложится в его
     // лимит, а ход повторит runTurn.
     const ov = e instanceof ContextOverflowError ? e.info : parseContextOverflow((e as Error)?.message || '');

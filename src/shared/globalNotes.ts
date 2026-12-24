@@ -18,7 +18,7 @@ function load(): AuthorNote[] {
     if (!Array.isArray(v)) return [];
     return v
       .filter((n: any) => n && typeof n.text === 'string')
-      .map((n: any) => ({ id: typeof n.id === 'string' ? n.id : uid('gnote'), text: n.text }));
+      .map((n: any) => ({ id: typeof n.id === 'string' ? n.id : uid('gnote'), text: n.text, ...(n.depth >= 1 ? { depth: Math.floor(n.depth) } : {}) }));
   } catch {
     return [];
   }

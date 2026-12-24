@@ -146,3 +146,22 @@ export function copyPreset(
     importedAt: Date.now(),
   };
 }
+
+/**
+ * Файл пресета нашего формата — отдельным пресетом. Пометка copyOf важна: без неё
+ * загрузка «дополняла» бы его встроенными блоками, которые автор из него убрал.
+ */
+export function importOwnPreset(preset: PromptPreset, mode: NarrativeMode): AltRpPreset {
+  const id = uid('alt');
+  return {
+    id,
+    name: preset.name,
+    source: preset.foreign ? 'sillytavern' : 'omaya',
+    mode,
+    preset: { ...preset, id: uid('preset') },
+    regexRules: [],
+    sampling: {},
+    copyOf: preset.foreign ? 'sillytavern' : mode,
+    importedAt: Date.now(),
+  };
+}

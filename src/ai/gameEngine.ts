@@ -6,15 +6,15 @@ import { resolveEmoji } from '../shared/emojiDict';
 import { parseDate, addDays, diffDays, formatDate } from '../shared/gameDate';
 import { syncRegistry, findRegistryMatch, newRegistryId, normName, resolvePerson, nameHit } from './characterRegistry';
 import { findItemForAdd, findItemForRemove } from './inventory';
-import { buildRequest, condenseAssistantTurn } from './promptBuilder';
-import { runCompletion, modelTakesPrefill } from './providers';
+import { buildRequest, condenseAssistantTurn, type BuiltRequest } from './promptBuilder';
+import { runCompletion, modelTakesPrefill, previewRequest } from './providers';
 import { markMainUsage, takeLastUsage } from './tokenCalibration';
 import { getPresetSettings, presetForMode, settingsForMode, type PresetSettings } from './presetSettings';
 import { parseAiResponse, applyStatChanges, applyRelationshipChanges, extractThinking } from './responseParser';
 import { mergeWorldState, recordChatEvent } from './gameMaster';
 import { selectAssets } from './assetSelector';
 import { rollRandomEvent, forcedEvent, rollRandomSms } from './randomEvents';
-import { dropPrefill, parseRpResponse, rpTurn, streamingProse, streamingThinking, storyText, repairChunkBreaks } from './rpResponse';
+import { dropPrefill, visiblePrefill, parseRpResponse, rpTurn, streamingProse, streamingThinking, storyText, repairChunkBreaks } from './rpResponse';
 import { choiceModeOf, validateChoices } from './choiceMode';
 import { RP_STATE_OPEN, RP_STATE_BLOCK_KEY } from './rpPreset';
 import { protagonistName } from './macros';
@@ -750,6 +750,39 @@ export async function runTurn(...args: Parameters<typeof runTurnOnce>): Promise<
   }
 }
 
+// Запрос хода со всеми настройками — один на настоящий ход и на предпросмотр.
+function narratorRequest(project: Project, state: RuntimeState, req: BuiltRequest, ps: PresetSettings) {
+  return {
+    purpose: 'Ход рассказчика',
+    trace: req.trace,
+    system: req.system,
+    messages: req.messages,
+    prefill: req.prefill,
+    temperature: ps.temperature,
+    // Потолок ответа — с запасом на размышление и сводку (см. turnMaxTokens).
+    maxTokens: turnMaxTokens(getPresetSettings(), req.mode).value,
+    reportCut: true,
+    // Глубина родного размышления — ровно выбранная в настройках. С «Управляемым
+    // размышлением» не связана: план — что проверить, ступень — сколько думать.
+    reasoningEffort: ps.reasoningEffort,
+    topP: ps.topP,
+    frequencyPenalty: ps.frequencyPenalty,
+    presencePenalty: ps.presencePenalty,
+    disableNativeThinking: ps.disableNativeThinking,
+    // Имена — для метода обработки «одним сообщением»: там реплики подписывают.
+    names: { userName: protagonistName(project, state), charName: project.characters.find((c) => c.role !== 'protagonist')?.name },
+  };
+}
+
+/** Что ушло бы модели, если отправить этот ход сейчас. В сеть ничего не уходит. */
+export async function previewTurn(project: Project, state: RuntimeState, playerMove: string) {
+  const req = await buildRequest(project, state, playerMove, { skipVector: true, preview: true });
+  const ps = settingsForMode(getPresetSettings(), req.mode);
+  const streamed = req.mode === 'rp' && ps.streamingEnabled;
+  const { body, notes } = previewRequest({ ...narratorRequest(project, state, req, ps), ...(streamed ? { onDelta: () => {} } : {}) });
+  return { trace: req.trace, body, notes, tokens: req.estimatedTokens ?? 0 };
+}
+
 async function runTurnOnce(
   project: Project,
   state: RuntimeState,
@@ -810,21 +843,9 @@ async function runTurnOnce(
 
   // С альтернативным пресетом РП — его температура, top_p и штрафы.
   const ps = settingsForMode(getPresetSettings(), req.mode);
-  // Потолок ответа — с запасом на размышление и сводку (см. turnMaxTokens).
-  const maxTokens = turnMaxTokens(getPresetSettings(), req.mode).value;
-  // Глубина родного размышления — ровно та, что выбрана в пресете, и от
-  // «Управляемого размышления» не зависит. Раньше при нём родную думалку глушили
-  // (none → у «всегда думающих» самая низкая ступень), считая, что наш план её
-  // заменит. На деле не заменяет: у Gemini 3/4 и других «всегда думающих» родное
-  // размышление идёт всё равно, а наш план модель лишь изображает поверх. Поэтому
-  // это две независимые настройки: план — что проверить, ступень — сколько думать.
-  // Провайдер сам подгоняет ступень под модель (none → low там, где выкл нельзя).
-  const reasoningEffort = ps.reasoningEffort;
-
-  // Имена — для метода обработки промпта «одним сообщением» (там реплики надо
-  // подписывать).
-  const userName = protagonistName(project, state);
-  const names = { userName, charName: project.characters.find((c) => c.role !== 'protagonist')?.name };
+  const base = narratorRequest(project, state, req, ps);
+  const { maxTokens, reasoningEffort, names } = base;
+  const userName = names.userName;
 
   // ── РЕЖИМ ТЕКСТОВОГО РП ──────────────────────────────────────────────────────
   // Ответ — обычная проза, разбирать по схеме нечего. Дальше по конвейеру он идёт
@@ -840,7 +861,7 @@ async function runTurnOnce(
     // Префилл, который надо спрятать при показе. Объявлен ДО ask: замыкание внутри
     // читает его на каждом куске потока, а первый вызов ask случается раньше любой
     // строки ниже.
-    const hidePf = ps.hidePrefill ? req.prefill : undefined;
+    const hidePf = ps.hidePrefill ? visiblePrefill(req.prefill) : undefined;
     // Скрытое размышление ПОСЛЕДНЕГО запроса. Живёт снаружи ask, чтобы пережить
     // его возврат: панель размышления на экране исчезает вместе с приходом ответа,
     // и прочитать её до конца попросту не успеваешь. Копия уходит в журнал —
@@ -871,19 +892,9 @@ async function runTurnOnce(
         ? () => onStream({ prose: dropPrefill(streamingProse(acc), hidePf), thinking: thinkingNow() })
         : undefined;
       return runCompletion({
-        purpose: 'Ход рассказчика',
-        system: req.system,
+        ...base,
         messages: extra ? [...req.messages, { role: 'user' as const, content: extra }] : req.messages,
-        prefill: req.prefill,
         temperature: extra ? Math.min(ps.temperature, 0.7) : ps.temperature,
-        maxTokens,
-        reportCut: true,
-        reasoningEffort,
-        topP: ps.topP,
-        frequencyPenalty: ps.frequencyPenalty,
-        presencePenalty: ps.presencePenalty,
-        disableNativeThinking: ps.disableNativeThinking,
-        names,
         onDelta: emit
           ? (chunk: string) => {
               acc += chunk;
@@ -997,22 +1008,7 @@ async function runTurnOnce(
     return { turn, raw: rawRp, state: applied.state, compressDue: applied.compressDue };
   }
 
-  let raw = await runCompletion({
-    purpose: 'Ход рассказчика',
-    system: req.system,
-    messages: req.messages,
-    prefill: req.prefill,
-    temperature: ps.temperature,
-    maxTokens,
-    reportCut: true,
-    reasoningEffort,
-    topP: ps.topP,
-    frequencyPenalty: ps.frequencyPenalty,
-    presencePenalty: ps.presencePenalty,
-    disableNativeThinking: ps.disableNativeThinking,
-    names,
-    signal,
-  });
+  let raw = await runCompletion({ ...base, signal });
   logTurnUsage(req);
 
   // Состояние отдаём разбору: модель называет людей так, как их зовёт ростер, —
@@ -1033,6 +1029,7 @@ async function runTurnOnce(
     );
     raw = await runCompletion({
       purpose: 'Ход рассказчика (повтор)',
+      trace: req.trace,
       system: req.system,
       messages: [...req.messages, { role: 'user', content: RETRY_HINT }],
       prefill: req.prefill,

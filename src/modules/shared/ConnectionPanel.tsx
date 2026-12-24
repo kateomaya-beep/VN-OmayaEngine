@@ -1,9 +1,9 @@
+import { useRequestTrace } from '../../ai/requestTrace';
 import { useEffect, useState } from 'react';
 import { Modal } from '../../shared/ui';
 import { ApiConnectionField } from '../constructor/editors/ApiConnectionField';
 import { cachePromptOn, setCachePrompt, useConnection } from '../../ai/connection';
-import { isProxyActive, recheckProxy, forgetLearnedModelQuirks } from '../../ai/providers';
-import { pushToast } from '../../shared/toast';
+import { isProxyActive, recheckProxy } from '../../ai/providers';
 import { ImageConnectionField } from './ImageConnectionField';
 import { useAssistantConnection, ASSISTANT_KEY_ROLE } from '../../ai/assistantConnection';
 import { getApiKey, setApiKey } from '../../ai/keys';
@@ -182,27 +182,15 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
         <GenerationSettings />
       </div>
 
-      {/* Движок сам подстраивается под капризы модели — не приняла глубину
-          размышления, не приняла префилл — и ЗАПОМИНАЕТ это, чтобы не платить
-          лишним кругом запросов каждый ход. Обратная сторона: одна неудачная
-          догадка залипает навсегда, и со стороны это выглядит как «модель вдруг
-          стала думать по минуте». Кнопка — выход из такого состояния. */}
+      {/* Движок подстраивает запрос под модель. Что он изменил и как это запретить —
+          в одном месте, вместе с картой запроса. */}
       <div className="mt-4 pt-3 border-t border-white/10">
-        <button
-          className="btn-ghost !px-3 !py-1 text-xs"
-          onClick={() => {
-            forgetLearnedModelQuirks();
-            pushToast('success', 'Выученное про модели сброшено — движок определит их заново.');
-          }}
-        >
-          Забыть выученное про модели
+        <button className="btn-ghost !px-3 !py-1 text-xs" onClick={() => useRequestTrace.getState().show('model')}>
+          Контроль модели
         </button>
-        <p className="text-[11px] text-gray-500 mt-1.5">
-          Движок запоминает, что именно ваш шлюз не принял у конкретной модели (глубину
-          размышления, префилл, поле гашения думалки), — чтобы не тратить лишний запрос на
-          каждом ходу. Если провайдер обновил модель и она стала вести себя иначе (типичный
-          симптом: ответ вдруг идёт минуту и на экране пусто), нажмите — движок проверит всё
-          заново.
+        <p className="text-[11px] text-gray-400 mt-1.5">
+          Что движок меняет в запросе под эту модель (префилл, температура, глубина размышления) и как ему это запретить.
+          Там же сбрасывается выученное, если модель вдруг стала вести себя иначе.
         </p>
       </div>
       </>

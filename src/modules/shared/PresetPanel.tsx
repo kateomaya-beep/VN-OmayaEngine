@@ -9,7 +9,7 @@ import {
   type PromptBlock,
 } from '../../ai/promptPreset';
 import { usePresetSettings, MODEL_PROFILES, activeAltPreset, presetSlotFor, writePresetSlot, type PresetSettings, type ModelProfile } from '../../ai/presetSettings';
-import { copyPreset, presetTargets, sameBlockIn, transferBlock, type PresetTarget } from '../../ai/presetTransfer';
+import { copyPreset, importOwnPreset, presetTargets, sameBlockIn, transferBlock, type PresetTarget } from '../../ai/presetTransfer';
 import type { CopyBase } from '../../ai/altPresets';
 import { pushToast } from '../../shared/toast';
 import { importSillyTavernPreset, isSillyTavernPreset, loadDrD } from '../../ai/stPresetImport';
@@ -25,13 +25,13 @@ import {
 import { composeThinkingPlan } from '../../ai/thinkingPlan';
 import { PROMPT_PROCESSING_LABELS, type PromptProcessing } from '../../ai/promptPostProcess';
 import { MACRO_HELP } from '../../ai/macros';
+import { PresetOrder } from './PresetOrder';
 import { RegexRulesEditor } from './RegexRulesEditor';
 import { usePlayerStore } from '../player/playerStore';
 import { useAppMode } from '../../app/appMode';
 import { TokenCounter } from '../player/components/TokenCounter';
 import { uid } from '../../shared/utils';
 import { downloadBlob } from '../../storage/zip';
-import type { AdvancedPromptBlock, LlmRole } from '../../shared/types';
 import { DEFAULT_TURN_LENGTH, TURN_LENGTH_BOUNDS, TURN_LENGTH_PRESETS, DEFAULT_BAN_WORDS, type NarrativeMode } from '../../shared/types';
 import { ExactTokensNote, TokenBadge } from '../../shared/TokenBadge';
 import { turnMaxTokens } from '../../ai/turnLimits';
@@ -41,14 +41,7 @@ import { getConnection } from '../../ai/connection';
 // Редактор пресета промпта (Batch 3 §8) — вынесен в отдельное окно верхней панели,
 // отделён от настроек API. Каждый блок: порядок (drag&drop), роль system/user/assistant
 // (как в Таверне), редактируемый заголовок и текст, вкл/выкл, сброс, добавление/удаление.
-const ROLES: { id: LlmRole; label: string }[] = [
-  { id: 'system', label: 'S' },
-  { id: 'user', label: 'U' },
-  { id: 'assistant', label: 'A' },
-];
-
 export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [dragId, setDragId] = useState<string | null>(null);
   // Блок, для которого открыт выбор «в какой пресет перенести».
   const [shareFor, setShareFor] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -79,8 +72,6 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
   const addAlt = (a: AltRpPreset) => patchStore({ altRpPresets: [...cfg.altRpPresets, a], [altKey]: a.id });
 
   const patch = (p: Partial<PresetSettings>) => patchStore(p);
-  // Где стоит история — по ней считается «ниже/выше» для меток и подсветки.
-  const historyIdx = preset.blocks.findIndex((b) => b.dynamic === 'history');
   const savePreset = (next: PromptPreset) =>
     alt
       ? saveAlt({ ...alt, preset: next, name: next.name })
@@ -186,31 +177,6 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
               : defaultPreset()
       );
   };
-  const reorder = (fromId: string, toId: string) => {
-    if (fromId === toId) return;
-    const blocks = [...preset.blocks];
-    const from = blocks.findIndex((b) => b.id === fromId);
-    const to = blocks.findIndex((b) => b.id === toId);
-    if (from === -1 || to === -1) return;
-    const [moved] = blocks.splice(from, 1);
-    blocks.splice(to, 0, moved);
-    savePreset({ ...preset, blocks });
-  };
-  // ПЕРЕСТАНОВКА КНОПКАМИ. Перетаскивание за ⠿ сделано на HTML5 drag-and-drop, а он
-  // на сенсорных экранах не работает В ПРИНЦИПЕ: события dragstart/drop там просто
-  // не возникают. То есть на телефоне порядок блоков — главное, чем этот пресет
-  // настраивается, — был вообще недоступен, а ручка ⠿ намекала, что доступен.
-  // Стрелки решают это без хитростей с touch-эмуляцией драга: и на телефоне, и
-  // мышью, и с клавиатуры.
-  const moveBlock = (id: string, delta: number) => {
-    const blocks = [...preset.blocks];
-    const from = blocks.findIndex((b) => b.id === id);
-    const to = from + delta;
-    if (from === -1 || to < 0 || to >= blocks.length) return;
-    const [moved] = blocks.splice(from, 1);
-    blocks.splice(to, 0, moved);
-    savePreset({ ...preset, blocks });
-  };
   const exportPreset = () =>
     downloadBlob(
       new Blob([JSON.stringify(preset, null, 2)], { type: 'application/json' }),
@@ -227,12 +193,16 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
       }
       const parsed = parsePresetJson(json);
       if (!parsed) throw new Error('Невалидный файл пресета (нет массива blocks)');
-      savePreset(parsed);
+      const fileMode = parsed.blocks.some((b) => b.builtinKey === 'json_contract') ? 'vn' : parsed.blocks.some((b) => b.builtinKey?.startsWith('rp_')) ? 'rp' : mode;
+      if (fileMode !== mode) throw new Error(fileMode === 'rp' ? 'это пресет для РП — переключитесь на него и импортируйте там' : 'это пресет для новеллы — переключитесь на неё и импортируйте там');
+      // Рядом, а не поверх открытого: прежний пресет терялся, а в импортированный
+      // при следующей загрузке возвращались встроенные блоки, которых в файле нет.
+      addAlt(importOwnPreset(parsed, mode));
+      pushToast('success', `Пресет «${parsed.name}» добавлен и выбран. Прежний остался в списке.`);
     } catch (e) {
       alert('Не удалось импортировать пресет: ' + (e as Error).message);
     }
   };
-  const patchAdvBlocks = (blocks: AdvancedPromptBlock[]) => patch({ advancedBlocks: blocks });
 
   return (
     <Modal open={open} onClose={onClose} title="Пресет промпта" wide>
@@ -374,147 +344,40 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
           />
         </div>
       </div>
-      <p className="text-xs text-gray-500 mb-3">
-        Порядок = порядок в промпте. Двигайте стрелками <b>▲▼</b> (на компьютере ещё и
-        перетаскиванием за ⠿); роль <b>S</b>/<b>U</b>/<b>A</b> =
-        system/user/assistant (как в Таверне).{' '}
-        <span className="text-amber-400">↳ блоки</span> наполняет движок (мир, персонажи, память).
-      </p>
-      <p className="text-xs text-gray-500 mb-3">
-        <b>Глубина задаётся положением.</b> Всё, что стоит <b>ниже «Истории переписки»</b>, уходит в
-        запрос ПОСЛЕ неё — то есть последним, вплотную к ходу, где модель слушает внимательнее всего.
-        Держит характер плохо — опустите «Персонажи в фокусе» под историю; забывает мир — так же с
-        «Мир и правила». Плата честная: чем ниже блок, тем чаще он ломает общий префикс запроса и тем
-        меньше толку от кэша провайдера.
-      </p>
-      <p className="text-[11px] text-gray-500 mb-3">
-        Если строгий шлюз ругается на системное сообщение посреди диалога — переключите «Обработку
-        промпта» на «Полустрогую»: она превратит такие блоки в user-сообщения, как делает Таверна.
-      </p>
-
-      <div className="space-y-2">
-        {preset.blocks.map((b, bi) => (
-          <div
-            key={b.id}
-            draggable
-            onDragStart={() => setDragId(b.id)}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={() => {
-              if (dragId) reorder(dragId, b.id);
-              setDragId(null);
-            }}
-            className={`rounded-lg border p-3 bg-panel2 ${
-              b.flagged ? 'border-amber-500/40' : 'border-white/10'
-            } ${dragId === b.id ? 'opacity-50' : ''} ${
-              historyIdx >= 0 && bi > historyIdx ? 'ring-1 ring-emerald-400/25' : ''
-            }`}
-          >
-            {/* Ниже «Истории переписки» = ближе к ходу. Отмечаем явно: без метки
-                перестановка блока выглядела как действие без последствий. */}
-            {historyIdx >= 0 && bi > historyIdx && (
-              <div className="text-[10px] uppercase tracking-wide text-emerald-300/80 mb-1.5">
-                ниже истории — модель читает это последним, прямо перед ходом
-              </div>
+      <PresetOrder
+        preset={preset}
+        cfg={cfg}
+        mode={mode}
+        alien={!!preset.foreign}
+        patch={patch}
+        onBlocks={(blocks) => savePreset({ ...preset, blocks })}
+        blockExtras={(b) => (
+          <>
+            {b.flagged && (
+              <p className="text-xs text-amber-400 mt-2">
+                {isRp
+                  ? '⚠ Этот блок кормит движок сводкой мира (часы, досье, память). Выключить можно — история продолжит идти, но Game Master перестанет обновляться сам.'
+                  : '⚠ Этот блок обеспечивает работу движка (JSON-контракт). Менять можно, но при поломке формата парсер откатится на безопасный разбор.'}
+              </p>
             )}
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Стрелки — основной способ на телефоне; ⠿ остаётся для мыши. */}
-              <div className="flex flex-col shrink-0">
-                <button
-                  className="w-6 h-5 leading-none rounded-t-md text-xs bg-white/[0.06] border border-white/10 text-[#d6cdf0] disabled:opacity-25 hover:bg-white/10"
-                  title="Выше"
-                  aria-label={`Переместить «${b.name}» выше`}
-                  disabled={bi === 0}
-                  onClick={() => moveBlock(b.id, -1)}
-                >
-                  ▲
-                </button>
-                <button
-                  className="w-6 h-5 leading-none rounded-b-md text-xs bg-white/[0.06] border border-white/10 border-t-0 text-[#d6cdf0] disabled:opacity-25 hover:bg-white/10"
-                  title="Ниже"
-                  aria-label={`Переместить «${b.name}» ниже`}
-                  disabled={bi === preset.blocks.length - 1}
-                  onClick={() => moveBlock(b.id, 1)}
-                >
-                  ▼
-                </button>
-              </div>
-              <span className="cursor-grab select-none text-gray-500 hidden sm:inline" title="Перетащить">
-                ⠿
-              </span>
-              <input
-                type="checkbox"
-                checked={b.enabled}
-                onChange={(e) => patchBlock(b.id, { enabled: e.target.checked })}
-                title="Вкл/выкл блок"
-              />
-              <input
-                className="input !py-1 text-sm flex-1 min-w-[8rem]"
-                value={b.name}
-                onChange={(e) => patchBlock(b.id, { name: e.target.value })}
-              />
-              {!b.dynamic && <TokenBadge className={b.enabled ? '' : 'line-through opacity-60'} text={b.content} />}
+
+            <div className="flex gap-2 flex-wrap">
               {!b.dynamic && targets.length > 0 && (
-                <button
-                  className={`btn-ghost !px-2 !py-1 text-xs nf-share-block ${shareFor === b.id ? 'bg-accent2 text-white' : ''}`}
-                  title="Перенести этот блок в другой пресет — на то же место относительно постоянных блоков, с ролью и настройками"
-                  aria-label={`Перенести «${b.name}» в другой пресет`}
-                  onClick={() => setShareFor(shareFor === b.id ? null : b.id)}
-                >
-                  ⇪
+                <button className="btn-ghost !px-3 !py-1 text-xs nf-share-block" onClick={() => setShareFor(shareFor === b.id ? null : b.id)}>
+                  Перенести в другой пресет
                 </button>
-              )}
-              {/* Роль блока S/U/A */}
-              <div className="inline-flex rounded-lg overflow-hidden border border-white/10 text-xs">
-                {ROLES.map((r) => (
-                  <button
-                    key={r.id}
-                    title={r.id}
-                    className={`px-2 py-1 ${
-                      (b.role || 'system') === r.id
-                        ? 'bg-accent2 text-white'
-                        : 'bg-panel hover:bg-white/10'
-                    }`}
-                    onClick={() => patchBlock(b.id, { role: r.id })}
-                  >
-                    {r.label}
-                  </button>
-                ))}
-              </div>
-              {b.injectDepth !== undefined && (
-                <label
-                  className="flex items-center gap-1 text-[11px] text-emerald-300/90"
-                  title="Блок вставляется внутрь истории: 0 — после хода игрока, 1 — перед ним, и так далее"
-                >
-                  глубина
-                  <input
-                    type="number"
-                    min={0}
-                    className="input !py-0.5 !px-1.5 w-12 text-xs"
-                    value={b.injectDepth}
-                    onChange={(e) => patchBlock(b.id, { injectDepth: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
-                  />
-                </label>
               )}
               {b.builtinKey && !b.dynamic && (
-                <button
-                  className="btn-ghost !px-2 !py-1 text-xs"
-                  title="Вернуть текст блока к дефолту"
-                  onClick={() => resetBlock(b)}
-                >
-                  ↺
+                <button className="btn-ghost !px-3 !py-1 text-xs" onClick={() => resetBlock(b)}>
+                  Текст по умолчанию
                 </button>
               )}
               {!b.builtinKey && !b.dynamic && (
-                <button
-                  className="btn-danger !px-2 !py-1 text-xs"
-                  title="Удалить блок"
-                  onClick={() => removeBlock(b.id)}
-                >
-                  ✕
+                <button className="btn-danger !px-3 !py-1 text-xs" onClick={() => removeBlock(b.id)}>
+                  Удалить блок
                 </button>
               )}
             </div>
-
             {shareFor === b.id && (
               <div className="nf-share-menu mt-2 rounded-lg border border-white/10 bg-panel p-2">
                 <div className="text-[11px] text-gray-400 mb-1.5">
@@ -536,72 +399,9 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
               </div>
             )}
 
-            {b.flagged && (
-              <p className="text-xs text-amber-400 mt-2">
-                {isRp
-                  ? '⚠ Этот блок кормит движок сводкой мира (часы, досье, память). Выключить можно — история продолжит идти, но Game Master перестанет обновляться сам.'
-                  : '⚠ Этот блок обеспечивает работу движка (JSON-контракт). Менять можно, но при поломке формата парсер откатится на безопасный разбор.'}
-              </p>
-            )}
-
-            {b.dynamic ? (
-              <p className="text-xs text-gray-500 mt-2">
-                Контент собирает движок из данных проекта (источник:{' '}
-                <code className="text-gray-400">{b.dynamic}</code>). Редактируется порядок, роль и
-                вкл/выкл.
-              </p>
-            ) : (
-              b.enabled && (
-                <textarea
-                  className="input h-28 mt-2 text-sm font-mono"
-                  value={b.content}
-                  onChange={(e) => patchBlock(b.id, { content: e.target.value })}
-                />
-              )
-            )}
-          </div>
-        ))}
-      </div>
-
-      {/* Префилл — отдельным блоком, чтобы был на виду */}
-      <div className="card !bg-panel2 mt-4">
-        <h4 className="font-semibold mb-1">Префилл ответа (prefill)</h4>
-        <p className="text-xs text-gray-500 mb-2">
-          Текст, которым НАЧИНАЕТСЯ ответ ассистента (добавляется как assistant-сообщение
-          в конец). Стабилизирует формат — напр. <code>{isRp ? '*' : '{"scene":'}</code> — и часто
-          используется как «затравка» для джейлбрейка. Пусто — не используется.
-        </p>
-        <div className="flex justify-end">
-          <TokenBadge text={cfg.prefill || ''} />
-        </div>
-        <textarea
-          className="input h-20 font-mono text-sm"
-          value={cfg.prefill || ''}
-          placeholder={isRp ? '*' : '{"scene":'}
-          onChange={(e) => patch({ prefill: e.target.value || undefined })}
-        />
-        {isRp && !!cfg.prefill && (
-          <>
-            <label className="flex items-start gap-2 mt-3 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={cfg.hidePrefill}
-                onChange={(e) => patch({ hidePrefill: e.target.checked })}
-              />
-              <span>
-                Прятать префилл в ответе
-                <span className="block text-[11px] text-gray-500">
-                  Префилл — ваши слова, вписанные в уста модели, и в ленте «затравка» выглядит
-                  инородно. Снимите галочку, если префилл ОТКРЫВАЕТ разметку (одинокая «*» под
-                  курсив): спрятав его, вы оставите её незакрытой. В контексте модели префилл
-                  остаётся в любом случае — прячется только показ.
-                </span>
-              </span>
-            </label>
           </>
         )}
-      </div>
+      />
 
       {/* Ответ модели: инфобокс и защита от письма за игрока. Обработка промпта и
           стриминг — в розетке («Подключение к ИИ» → Основное). */}
@@ -696,7 +496,6 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
           {/* Выборов в текстовом РП нет вовсе — настраивать их частоту незачем. */}
           {!isRp && <ChoiceFrequencyField cfg={cfg} patch={patch} />}
           <GuidedThinkingField cfg={cfg} patch={patch} isRp={isRp} preset={preset} />
-          <BanWordsField cfg={cfg} patch={patch} />
           <Field label="Язык повествования (язык текста истории, не интерфейса)">
             <div className="flex gap-2">
               {(['ru', 'en'] as const).map((lg) => (
@@ -713,74 +512,6 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
         </div>
       </div>
 
-      {/* Кастомные вставки по глубине */}
-      <div className="card !bg-panel2 mt-4">
-        <div className="flex items-center justify-between mb-2">
-          <h4 className="font-semibold">Кастомные вставки (по глубине)</h4>
-          <button
-            className="btn-ghost !px-3 !py-1 text-xs"
-            onClick={() => patchAdvBlocks([...(cfg.advancedBlocks || []), { content: '', depth: 1 }])}
-          >
-            + Вставка
-          </button>
-        </div>
-        <p className="text-xs text-gray-500 mb-2">
-          Вставляются в историю сообщений. Глубина = сколько сообщений от конца (0 — в самый конец).
-        </p>
-        {(cfg.advancedBlocks || []).map((b, i) => (
-          <div key={i} className="flex gap-2 mb-2 items-start">
-            <TokenBadge className="mt-1 w-14 text-right" text={b.content} />
-            <textarea
-              className="input h-16 flex-1"
-              value={b.content}
-              placeholder="Текст вставки (макросы поддерживаются)"
-              onChange={(e) => {
-                const next = [...(cfg.advancedBlocks || [])];
-                next[i] = { ...next[i], content: e.target.value };
-                patchAdvBlocks(next);
-              }}
-            />
-            <div className="w-28">
-              <label className="label">Глубина</label>
-              <input
-                type="number"
-                min={0}
-                className="input"
-                value={b.depth}
-                onChange={(e) => {
-                  const next = [...(cfg.advancedBlocks || [])];
-                  next[i] = { ...next[i], depth: Number(e.target.value) };
-                  patchAdvBlocks(next);
-                }}
-              />
-              {/* Режим: блок, написанный под новеллу (биты, спрайты, выборы), в
-                  текстовом РП тянет ответ обратно к формату новеллы — и наоборот.
-                  Пусто = в обоих, как вели себя все блоки до появления режимов. */}
-              <label className="label mt-1">Режим</label>
-              <select
-                className="input !py-1 text-xs"
-                value={b.mode ?? ''}
-                onChange={(e) => {
-                  const next = [...(cfg.advancedBlocks || [])];
-                  const v = e.target.value;
-                  next[i] = { ...next[i], mode: v === 'vn' || v === 'rp' ? v : undefined };
-                  patchAdvBlocks(next);
-                }}
-              >
-                <option value="">оба</option>
-                <option value="vn">🎭 новелла</option>
-                <option value="rp">💬 РП</option>
-              </select>
-              <button
-                className="btn-danger !px-2 !py-1 text-xs mt-1 w-full"
-                onClick={() => patchAdvBlocks((cfg.advancedBlocks || []).filter((_, j) => j !== i))}
-              >
-                Удалить
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
     </Modal>
   );
 }
@@ -1168,58 +899,6 @@ function GuidedThinkingField({
   );
 }
 
-// Стоп-слова. Не цензура, а список оборотов, которые модель тянет в каждый второй
-// ход независимо от сцены: поодиночке они не режут глаз, но на двадцатом ходу
-// читаются как подпись генератора. Список уходит в запрос отдельным блоком, и при
-// включённом управляемом размышлении в чек-листе появляется пункт «сверься с ним».
-// Пустое поле = осознанно выключено: тогда не уходит ни блок, ни пункт проверки.
-function BanWordsField({
-  cfg,
-  patch,
-}: {
-  cfg: PresetSettings;
-  patch: (p: Partial<PresetSettings>) => void;
-}) {
-  const value = cfg.banWords ?? DEFAULT_BAN_WORDS;
-  const isDefault = value === DEFAULT_BAN_WORDS;
-  const count = value.split(/[,\n]/).map((x) => x.trim()).filter(Boolean).length;
-  return (
-    <div className="sm:col-span-2 rounded-lg border border-white/10 p-3">
-      <label className="label">Стоп-слова {count ? `(${count})` : '(выключены)'}</label>
-      <p className="text-xs text-gray-500 mb-2">
-        Обороты, которые модель не должна писать ни в каком виде — ни переформулировав, ни
-        синонимом той же картинки. Через запятую или с новой строки, на любом языке. Пустое поле —
-        блок вообще не уходит в запрос.
-      </p>
-      <div className="flex justify-end">
-        <TokenBadge text={value} />
-      </div>
-      <textarea
-        className="input h-28 text-sm"
-        value={value}
-        onChange={(e) => patch({ banWords: e.target.value })}
-        placeholder="воздух загустел, повисла тишина, по спине пробежал холодок"
-      />
-      <div className="flex gap-2 mt-2">
-        <button
-          className="btn-ghost !px-3 !py-1 text-xs"
-          onClick={() => patch({ banWords: DEFAULT_BAN_WORDS })}
-          disabled={isDefault}
-        >
-          Вернуть стандартный список
-        </button>
-        <button
-          className="btn-ghost !px-3 !py-1 text-xs"
-          onClick={() => patch({ banWords: '' })}
-          disabled={!value.trim()}
-        >
-          Очистить
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // Частота выборов: минимальный интервал в ходах между показами выбора. 0 (дефолт) =
 // выборы КАЖДЫЙ ход — движок гарантирует их сам, даже если ИИ прислал пустой список.
 // N > 0 — осознанное прореживание: лишние выборы движок глушит, значение уходит в промпт.
@@ -1555,7 +1234,7 @@ function AltPresetCard({
       </p>
       {alt?.copyOf && (
         <p className="text-[11px] text-emerald-300/90 mt-1">
-          Копия{' '}
+          Копия (или свой файл) на основе{' '}
           {alt.copyOf === 'rp' || alt.copyOf === 'vn'
             ? 'стандартного пресета OmayaEngine'
             : alt.copyOf === 'local'
@@ -1567,7 +1246,7 @@ function AltPresetCard({
                   : alt.copyOf === 'drd'
                     ? 'Dr. D'
                     : 'импортированного пресета'}
-          : правьте как угодно — оригинал не меняется. «↺» у блока и «По умолчанию» возвращают тексты оригинала.
+          : правьте как угодно — оригинал не меняется. «Текст по умолчанию» у блока и «По умолчанию» внизу возвращают тексты оригинала.
         </p>
       )}
       {alt?.source === 'omaya' && (!alt.copyOf || alt.copyOf === 'omaya') && (
