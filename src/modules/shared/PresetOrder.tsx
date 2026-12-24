@@ -8,7 +8,7 @@ import type { PresetSettings } from '../../ai/presetSettings';
 import type { PromptBlock, PromptPreset } from '../../ai/promptPreset';
 import type { EngineDirective } from '../../ai/requestTrace';
 import { useRequestTrace } from '../../ai/requestTrace';
-import { DYN_LABEL, isPlanBlock, missingDynamics, planBlockOf, moveInFlow, placeBlocks, rivalOf, toggleBlock } from '../../ai/presetLayout';
+import { DYN_LABEL, isPlanBlock, missingDynamics, planBlockOf, moveInFlow, placeBlocks, modeName, setMode, toggleBlock } from '../../ai/presetLayout';
 import { cachePromptOn } from '../../ai/connection';
 import { prefillRoute } from '../../ai/providers';
 import { blockChecks } from '../../ai/thinkingPlan';
@@ -140,6 +140,7 @@ export function PresetOrder({
     patch({ engineOff: next.size ? [...next] : undefined });
   };
   const planBlock = planBlockOf(blocks);
+  const modes = blocks.filter((b) => modeName(b) !== undefined);
   const planOn = planBlock ? planBlock.enabled && !!planBlock.content.trim() : !!cfg.guidedThinking && !alien;
   const patchBlock = (id: string, p: Partial<PromptBlock>) => onBlocks(blocks.map((b) => (b.id === id ? { ...b, ...p } : b)));
   const dropOn = (toId: string) => {
@@ -162,7 +163,6 @@ export function PresetOrder({
     // Место этих блоков от порядка списка не зависит — стрелок у них нет.
     const inDepth = b.injectDepth !== undefined || plan;
     const place = places.get(b.id);
-    const rival = rivalOf(blocks, b);
     return (
       <div
         key={b.id}
@@ -182,7 +182,7 @@ export function PresetOrder({
           tag={
             <>
               {b.dynamic && !history && <span className="text-[11px] text-gray-500">заполняет движок</span>}
-              {rival && <span className="text-[11px] text-gray-500" title={`Вместе с «${rival.name}» не работает: включите один, второй выключится`}>одно из двух</span>}
+              {modeName(b) !== undefined && <span className="text-[11px] text-gray-500">режим</span>}
               {place === 'live' && <span className="text-[11px] text-amber-300">перенёс кэш</span>}
               {!history && !plan && <RoleSelect label={b.name} value={b.role || 'system'} onChange={(role) => patchBlock(b.id, { role })} />}
             </>
@@ -315,6 +315,22 @@ export function PresetOrder({
           Что уходит модели
         </button>
       </div>
+      {modes.length > 0 && (
+        <div className="mb-4 nf-sim-mode" role="radiogroup" aria-label="Режим симуляции">
+          <p className="font-medium text-sm mb-1.5">Режим симуляции</p>
+          <div className="flex flex-wrap gap-1.5">
+            {[null, ...modes].map((m) => {
+              const on = m ? m.enabled : !modes.some((x) => x.enabled);
+              return (
+                <button key={m?.id ?? 'none'} role="radio" aria-checked={on} className={`rounded-full border px-3 py-1.5 text-xs ${on ? 'border-accent bg-accent/25 text-white' : 'border-white/15 text-gray-300 hover:bg-white/10'}`} onClick={() => onBlocks(setMode(blocks, m?.id ?? null))}>
+                  {m ? m.name.replace(/^🎛\s*(Режим:\s*)?/u, '') : 'Без режима'}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-gray-400 mt-1.5">Задаёт настроение всей игры, действует со следующего хода. Остальные правила работают в любом режиме. Свой режим: блок, который начинается со строки «SIMULATION MODE: НАЗВАНИЕ».</p>
+        </div>
+      )}
       <p className="text-xs text-gray-400 mb-4">Модель читает этот список сверху вниз. Чем ниже блок, тем он ближе к её ответу и тем сильнее действует. Нажмите на название, чтобы открыть текст.</p>
 
       <Zone id="system" title="1. Системная часть" hint="правила, мир, память: начало запроса">

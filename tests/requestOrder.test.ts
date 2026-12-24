@@ -5,7 +5,7 @@ import { importOwnPreset } from '../src/ai/presetTransfer';
 import { normalizeAltPresets } from '../src/ai/altPresets';
 import { defaultOpenWorldPreset, isOpenWorldV1, isUntouchedV1, openWorldBlockContent } from '../src/ai/openWorldPreset';
 import { defaultRpPreset } from '../src/ai/rpPreset';
-import { moveInFlow, placeBlocks, toggleBlock } from '../src/ai/presetLayout';
+import { moveInFlow, placeBlocks, setMode, toggleBlock } from '../src/ai/presetLayout';
 import { usePresetSettings } from '../src/ai/presetSettings';
 import { useModelControl } from '../src/ai/modelControl';
 import { useRequestTrace } from '../src/ai/requestTrace';
@@ -301,7 +301,7 @@ it('выдумка управляется галочками: выключены
 
 it('серая мораль: правило, шаг плана и напоминание живут и гаснут вместе с галочкой', async () => {
   const g = game();
-  const marks = ['Grey morality.', '. EDGE:', 'villains stay dangerous'];
+  const marks = ['MODE: GREY MORALITY — ON', '. EDGE:', 'villains stay dangerous'];
   useOpenWorld((b) => b);
   const on = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
   for (const s of marks) expect(on).toContain(s);
@@ -322,7 +322,23 @@ it('лёгкий режим выключен по умолчанию и меня
   expect([by(none, 'rp_ow_light').enabled, by(none, 'rp_ow_grey').enabled]).toEqual([false, false]);
   useOpenWorld((b) => ({ ...b, enabled: by(light, b.builtinKey!).enabled }));
   const req = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
-  for (const s of ['Light mode.', '. SPARK:', 'a light, warm scene']) expect(req).toContain(s);
-  for (const s of ['Grey morality.', '. EDGE:', 'villains stay dangerous']) expect(req).not.toContain(s);
+  for (const s of ['MODE: LIGHT ROMANCE is ON', '. SPARK:', 'a light, warm scene']) expect(req).toContain(s);
+  for (const s of ['MODE: GREY MORALITY — ON', '. EDGE:', 'villains stay dangerous']) expect(req).not.toContain(s);
+  patch({ activeRpPreset: '', altRpPresets: [] });
+});
+
+it('режим симуляции один: свой блок с заголовком SIMULATION MODE тоже в переключателе', async () => {
+  const g = game();
+  const fresh = defaultOpenWorldPreset().blocks;
+  const own = { id: 'own', name: 'Нуар', enabled: false, content: 'SIMULATION MODE: NOIR\nSIMULATE: дождь.' };
+  const on = (bs: typeof fresh) => bs.filter((b) => b.enabled && /^SIMULATION MODE:/.test(b.content)).map((b) => b.builtinKey ?? b.id);
+  const all = [...fresh, own];
+  expect(on(all)).toEqual(['rp_ow_grey']);
+  expect(on(toggleBlock(all, 'own', true))).toEqual(['own']);
+  expect(on(setMode(all, null))).toEqual([]);
+  useOpenWorld((b) => (b.builtinKey === 'rp_ow_grey' ? { ...b, content: own.content } : b));
+  expect(endOf(await buildRequest(g.project, g.state, 'х'))).toContain('SIMULATION MODE: NOIR is ON');
+  useOpenWorld((b) => (b.builtinKey === 'rp_ow_grey' ? { ...b, enabled: false } : b));
+  expect(endOf(await buildRequest(g.project, g.state, 'х'))).not.toContain('is ON');
   patch({ activeRpPreset: '', altRpPresets: [] });
 });

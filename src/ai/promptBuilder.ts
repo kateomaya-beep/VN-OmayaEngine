@@ -27,7 +27,7 @@ import { activeTokenizer, prefetchTokens } from './tokenCount';
 import { effectiveContextBudget, gatewayFix } from './gatewayLimit';
 import { turnMaxTokens } from './turnLimits';
 import { cachePromptOn, getConnection } from './connection';
-import { DYN_LABEL, isLiveDynamic, missingDynamics, placeBlocks, planBlockOf, requiredDynamics } from './presetLayout';
+import { DYN_LABEL, isLiveDynamic, missingDynamics, modeName, placeBlocks, planBlockOf, requiredDynamics } from './presetLayout';
 
 // Служебные токены роли вокруг каждого сообщения (Gemini, OpenAI — около 4).
 const MSG_OVERHEAD = 4;
@@ -792,6 +792,10 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
     // К середине партии модель снова добреет: злодеи раскаиваются, все со всеми мирятся.
     keys: ['rp_ow_grey'],
     text: 'SIMULATE: people with faults and interests of their own; they refuse, lie, hold grudges; villains stay dangerous. AVOID: softening anyone without a cause, sudden remorse, quick forgiveness.',
+  },
+  {
+    keys: ['rp_ow_real'],
+    text: 'SIMULATE: ordinary odds, mixed people, practical limits, reactions in proportion. AVOID: film coincidences, grand speeches, crises and miracles on cue.',
   },
   {
     keys: ['rp_ow_light'],
@@ -1837,6 +1841,9 @@ export async function buildRequest(
   // Напоминания по включённым блокам поведения — перед директивами хода, но уже
   // после всей истории: это последнее, что модель читает про то, КАК себя вести.
   const depth = DEPTH_REMINDERS.filter((r) => r.keys.some((k) => enabledBuiltins.has(k)) && !(r.unless && enabledBuiltins.has(r.unless))).map((r) => r.text);
+  // Режим называем по имени у самого хода: переписка в прежнем настроении иначе перевешивает.
+  const simMode = preset.blocks.filter((b) => b.enabled).map(modeName).find(Boolean);
+  if (simMode) depth.unshift(`SIMULATION MODE: ${simMode} is ON. Obey it fully, even if the scenes above had another mood.`);
   if (depth.length) tail.push('Напоминания по включённым блокам', depth.join('\n'), 'reminders');
 
   // Стоп-слова. undefined = список по умолчанию, пустая строка = осознанно

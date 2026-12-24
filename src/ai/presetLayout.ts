@@ -100,18 +100,24 @@ export function missingDynamics(blocks: PromptBlock[], mode: 'rp' | 'vn'): Dynam
   return requiredDynamics(mode).filter((k) => !blocks.some((b) => b.dynamic === k));
 }
 
-// ── Режимы, которые исключают друг друга ──
-// «Серая мораль» просит жёстче, «Лёгкий режим» — мягче: вместе они велят модели
-// противоположное. Включение одного гасит другой; выключить можно оба.
-const RIVALS: string[][] = [['rp_ow_grey', 'rp_ow_light']];
+// ── Режимы симуляции ──
+// Режим задаёт настроение всей игры, поэтому включён бывает только один: два велели бы
+// модели противоположное. Узнаём его по первой строке «SIMULATION MODE: ИМЯ», так что
+// свой режим автор добавляет обычным блоком.
+const MODE_HEAD = /^\s*SIMULATION MODE:\s*([^\n]+)/i;
 
-export function rivalOf(blocks: PromptBlock[], b: PromptBlock): PromptBlock | undefined {
-  const group = RIVALS.find((g) => g.includes(b.builtinKey ?? ''));
-  return group && blocks.find((x) => x.id !== b.id && x.builtinKey !== b.builtinKey && group.includes(x.builtinKey ?? ''));
+/** Имя режима для модели («GREY MORALITY») или undefined, если блок не режим. */
+export function modeName(b: PromptBlock): string | undefined {
+  return MODE_HEAD.exec(b.content)?.[1].replace(/\s*[—–-]\s*ON\b.*$/i, '').replace(/[.\s]+$/, '');
+}
+
+/** Включить один режим и погасить остальные; null — играть без режима. */
+export function setMode(blocks: PromptBlock[], id: string | null): PromptBlock[] {
+  return blocks.map((b) => (modeName(b) !== undefined && b.enabled !== (b.id === id) ? { ...b, enabled: b.id === id } : b));
 }
 
 export function toggleBlock(blocks: PromptBlock[], id: string, enabled: boolean): PromptBlock[] {
   const me = blocks.find((b) => b.id === id);
-  const rival = enabled && me ? rivalOf(blocks, me) : undefined;
-  return blocks.map((b) => (b.id === id ? { ...b, enabled } : b.id === rival?.id ? { ...b, enabled: false } : b));
+  if (enabled && me && modeName(me) !== undefined) return setMode(blocks, id);
+  return blocks.map((b) => (b.id === id ? { ...b, enabled } : b));
 }

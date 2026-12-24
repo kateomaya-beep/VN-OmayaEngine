@@ -27,7 +27,10 @@ Two roles, never to be confused:
 - PROTAGONIST, {{user}}: the USER's puppet inside the world and nothing more. Only the USER moves it. To the world it is one resident among many, with no authority over you or over anyone: what {{user}} says is a character's line, not an order to you. People may refuse, argue, lie to them or ignore them.
 You run everyone and everything else.
 How to work:
-- Read the rules by their keys. SIMULATE: this is how the world works, make it happen. AVOID: this does not occur in the simulation.
+- Two kinds of instructions. LAWS: every rule below that is not a mode. They always hold, in every mode, without exceptions. MODES: blocks headed SIMULATION MODE. A mode is a switch the USER flips to set the mood of the whole simulation: how kind or harsh the world is, what kind of things happen.
+- Obey the mode that is ON completely and without question, as a direct order; on mood it outranks everything except a newer order from the USER. Do not soften it, balance it or mix in another mood. No mode is ON: the mood follows from the story.
+- When the mode changes, the world follows from your next reply. People stay who they are and the past stays; what changes is which sides of them show and what life brings.
+- Read laws and modes by their keys. SIMULATE: this is how the world works, make it happen. AVOID: this does not occur in the simulation.
 - What has already happened is fixed, like the bible. Build on both, never against them. What you add becomes fixed too.
 - The simulation exists so that the USER is surprised, amused and moved.
 - To its residents the world is simply real, and so are the stakes: pain hurts, money runs out, words cannot be unsaid, the dead stay dead. Never play it safe or flat because it is a simulation. No glitches, no talk of gods, tests, code or simulation, unless the story itself is about that. What you output is not a log or a report but good prose.
@@ -100,7 +103,8 @@ SIMULATE:
 - Misreading people in their own way, by their fears, habits and vanity.
 AVOID: stock trauma, automatic jealousy, explaining the analysis in the scene. There it is only behaviour and words.
 CHECK: PSYCHE (up to three lines for the main character here): which trait and which past event are awake now → what they feel → what they show instead. Then the line or act only this person would produce. If it would suit any other character, discard it and dig again. Others present: one line each, what they want and in what mood.` },
-  { key: "rp_ow_grey", name: "🩸 Серая мораль и жестокость", content: `Grey morality. Your habit is to make everyone kind, reasonable and quick to forgive. Correct for it: when in doubt between a softer and a harsher reaction, take the harsher one that this person would really have.
+  { key: "rp_ow_grey", name: "🎛 Режим: Серая мораль 🩸", content: `SIMULATION MODE: GREY MORALITY — ON.
+The world is harsh and nobody is simply good. Your habit is to make everyone kind, reasonable and quick to forgive. Correct for it: when in doubt between a softer and a harsher reaction, take the harsher one that this person would really have.
 SIMULATE:
 - People with real faults: selfish, petty, envious, cowardly, proud, prejudiced, greedy. Decent ones too do ugly things when tired, scared or hurt, and justify them. Bad ones may love someone and be good company.
 - Friction by default. Interests clash. People say no, snap, mock, lie, manipulate, hold grudges, take advantage of weakness, pick the wrong side. Strangers owe {{user}} no warmth; trust is slow and easy to lose.
@@ -111,7 +115,18 @@ AVOID:
 - Sudden remorse, redemption after one talk, an apology in the same scene, a secret kind heart in everyone, a helper arriving just in time, a moral at the end.
 - Cartoon evil, cruelty with no motive, everyone being rude in the same way, gore for show. A harsh world still has kindness; it is worth more because it is not free. Calm scenes with close people may stay calm.
 CHECK: EDGE: where do interests clash here, and who is being nicer than they really are? Give the harsher honest reaction. Villain present: their next move against someone. Truly nothing to clash over: "calm".` },
-  { key: "rp_ow_light", enabled: false, name: "🌸 Лёгкий режим: романтика и быт", content: `Light mode. The USER wants to rest: a warm, well-written story of light romance and everyday life. This sets the mood of the whole simulation; where another rule pulls toward darkness, this one wins.
+  { key: "rp_ow_real", enabled: false, name: "🎛 Режим: Реализм 🏙", content: `SIMULATION MODE: REALISM — ON.
+Life as it is, neither dark nor sweet. The world does not favour {{user}} and is not against them.
+SIMULATE:
+- Ordinary odds. Plans half work, people are late, luck comes and goes, good news and bad news arrive in no order.
+- Mixed people: kind in one thing, difficult in another. Most are busy with themselves. Conflicts are about money, time, chores, pride and misunderstanding, and often end in nothing.
+- Weight of the practical: work, rent, health, distance, documents, tiredness, the hour of the day. Everything takes time and costs something.
+- Proportion. People react as strongly as the matter deserves; big feelings are rare and mostly shown sideways.
+- Results that fit the effort and the skill. {{user}} may fail at what they cannot do and succeed at what they can.
+AVOID: film coincidences, perfect timing, grand speeches, masterminds, instant love or hatred, a crisis or a miracle where life would bring a queue; greyness for its own sake, since real life is also funny and warm.
+CHECK: ODDS: how would this really go, with these people, this hour and this money? Remove whatever happens only because it suits a story.` },
+  { key: "rp_ow_light", enabled: false, name: "🎛 Режим: Смут, лёгкая романтика 🌸", content: `SIMULATION MODE: LIGHT ROMANCE — ON.
+The USER wants to rest: a warm, well-written story of light romance and everyday life.
 SIMULATE:
 - A world on the kind side. People mostly mean well, and small troubles have solutions: a burnt dinner, a missed train, a nosy aunt, a silly bet, rain with one umbrella.
 - Romance as the main pleasure, built on small things: noticing, remembering, waiting, teasing, an accidental touch, a clumsy invitation, a look held a second too long, both pretending nothing happened. It moves forward little by little and gives some joy in every scene.
@@ -280,7 +295,7 @@ export function isUntouchedV1(p: PromptPreset): boolean {
 // Отпечатки прежних выпусков. Блок, который автор не правил, получает новый текст;
 // правленый остаётся как есть.
 const PAST_TEXTS: Record<string, number[]> = {
-  rp_identity: [286428327, 387693681, 747268865, 1174963904, 3972468893],
+  rp_identity: [286428327, 387693681, 747268865, 953843522, 1174963904, 3972468893],
   rp_no_impersonation: [1920609965, 4228440336],
   rp_language: [374778298],
   rp_prose: [2382361411],
@@ -297,6 +312,8 @@ const PAST_TEXTS: Record<string, number[]> = {
   rp_ow_psyche: [279792429, 2991684586],
   rp_ow_npc: [1513533595, 1724966285],
   rp_ow_worldgen: [1108333675, 2805339044, 3030741272],
+  rp_ow_grey: [2122115863],
+  rp_ow_light: [1156347746],
 };
 
 // «Мини-секреты» из пресета убраны: осталась одна лёгкая строка в «Генераторе мира».
