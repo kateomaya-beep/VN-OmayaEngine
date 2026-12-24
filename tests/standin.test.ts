@@ -4,6 +4,9 @@ import { useConnection } from '../src/ai/connection';
 import { setApiKey } from '../src/ai/keys';
 import { forgetLearnedModelQuirks } from '../src/ai/providers';
 import { cardIsMinor, heatOf, looksRefused, mentionsMinor, pickWriter, STANDIN_KEY_ROLE, useStandin } from '../src/ai/standin';
+import { normalizeAltPresets } from '../src/ai/altPresets';
+import { defaultOpenWorldPreset } from '../src/ai/openWorldPreset';
+import { usePresetSettings } from '../src/ai/presetSettings';
 import { createEmptyProject, initialRuntimeState, normalizeRuntimeState } from '../src/shared/factory';
 
 const STATE = (event = '') => `\n<state>{"clock":{"day":"1","month":"1","year":"2020","time":"22:00","location":"Дом"},"characters":[],"event":"${event}"}</state>`;
@@ -196,4 +199,36 @@ it('в начале хода оказался младше 18 — метка с�
   const r = await runTurn(g.project, g.state, 'Иду за ней');
   expect(sent.every((s) => s.model === 'neon')).toBe(true);
   expect(r.raw).toContain('Мне 15 лет');
+});
+
+it('тумблер «Эстафета»: приезжает в сохранённый пресет и уходит, только когда ход есть кому передать', async () => {
+  const preset = defaultOpenWorldPreset();
+  preset.blocks = preset.blocks.filter((b) => b.builtinKey !== 'rp_ow_relay');
+  const alt = normalizeAltPresets([{ id: 'ow', name: 'OW', source: 'omaya', mode: 'rp', preset }]);
+  const keys = alt[0].preset.blocks.map((b) => b.builtinKey);
+  expect(keys.indexOf('rp_ow_relay')).toBe(keys.indexOf('nsfw') + 1);
+  usePresetSettings.getState().patch({ altRpPresets: alt, activeRpPreset: 'ow' });
+  const g = game();
+  const seen = async (move = 'Привет') => {
+    sent.length = 0;
+    await runTurn(g.project, g.state, move);
+    return { first: sent[0], rule: sent[0].text.includes('never blurred'), check: sent[0].text.includes('RELAY: is the next beat') };
+  };
+  const st = useStandin.getState();
+  st.set({ when: 'relay' });
+  expect(await seen()).toMatchObject({ rule: true, check: true });
+  st.set({ when: 'refusal' });
+  expect(await seen()).toMatchObject({ rule: false, check: false });
+  st.set({ when: 'words' });
+  const hot = await seen(HOT);
+  expect(hot.first.model).toBe('glm');
+  expect(hot).toMatchObject({ rule: false, check: false });
+  st.set({ when: 'relay', enabled: false });
+  expect(await seen()).toMatchObject({ rule: false, check: false });
+  st.set({ enabled: true });
+  alt[0].preset.blocks.find((b) => b.builtinKey === 'rp_ow_relay')!.enabled = false;
+  usePresetSettings.getState().patch({ altRpPresets: alt });
+  expect(await seen()).toMatchObject({ rule: false, check: false });
+  expect(sent[0].text).toContain('<handover/>');
+  usePresetSettings.getState().patch({ altRpPresets: [], activeRpPreset: '' });
 });

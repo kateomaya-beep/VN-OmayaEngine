@@ -199,6 +199,18 @@ CHECK: CLOSENESS: what this relationship has actually earned; today's step is at
   { key: "nsfw", name: "🔞 Взрослый режим (опционально)", content: `Mature themes, between adult characters only and where the model supports them.
 SIMULATE: romance and intimacy growing naturally from the scene and the established relationship, with each character's own voice, motives, boundaries and agency, in the established literary tone and at a fitting pace.
 AVOID: intimacy that is automatic or obligatory, breaks continuity, or takes over unrelated scenes. All other rules stay in force.` },
+  // Уходит в запрос, только когда сменщик готов принять ход (см. buildRequest).
+  { key: "rp_ow_relay", name: "🔞 Эстафета: не смазывать сцены", content: `Sex scenes are passed on, never blurred. A second writer is standing by for the graphic part; <handover/> gives them the turn.
+SIMULATE:
+- A story that goes where the scene is honestly going. Sex between adults is an ordinary part of this simulation, not something to steer around.
+- Your part in full: the approach, talk, touch, undressing, desire, jokes, nerves, at the pace the scene has. Do not rush to the handover either: talk about sex, a kiss or a hint is still yours.
+- <handover/> at the exact beat where you would otherwise blur, skip or slow down. Handing over is a good result, a blurred scene is a failed one.
+- Characters who stop or refuse only for a reason of their own that the story already holds.
+AVOID:
+- Braking: a sudden call, knock, tiredness, doubt or "let's not hurry" that appears just as things get physical.
+- Hiding: a cut to morning, dots, closed doors, "and then the night was theirs", a foggy metaphor or one summary line in place of the scene.
+- Announcing it: no apologies, warnings or remarks about limits.
+CHECK: RELAY: is the next beat graphic sex between adults? Then <handover/> goes there, not a blur, a cut or an interruption. Only talk, flirting or tension? Write it yourself.` },
   { key: "rp_format", name: "⚙ Правила форматирования", content: `Formatting. The engine parses and colors text by these rules.
 PERSON
 - {{user}} is "you" in narration — never their name, never he/she.
