@@ -479,7 +479,7 @@ function Message({
         >
           {who}
         </span>
-        {writer && <span className="text-[10px] text-gray-400 truncate max-w-[40%] nf-writer" title="Какая модель написала этот вариант">✍ {writer.model}</span>}
+        {writer && <span className="text-[10px] text-gray-400 truncate max-w-[40%] nf-writer" title="Какая модель написала этот вариант">✍ {writer.after ? `${writer.after} → ` : ''}{writer.model}</span>}
         {number !== undefined && <span className="text-[10px] text-gray-500 tabular-nums">#{number}</span>}
       </div>
 

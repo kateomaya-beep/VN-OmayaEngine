@@ -541,7 +541,7 @@ export function normalizeRuntimeState(raw: any, project: Project): RuntimeState 
         // Свайпы приходят из сейва как есть — валидируем, иначе битая запись
         // отправила бы переключатель вариантов в несуществующий индекс.
         const writer = (w: any): TurnWriter | null =>
-          w && typeof w.model === 'string' ? { model: w.model, ...(w.standin === true ? { standin: true } : {}), ...(w.adult === true ? { adult: true } : {}) } : null;
+          w && typeof w.model === 'string' ? { model: w.model, ...(w.standin === true ? { standin: true } : {}), ...(w.adult === true ? { adult: true } : {}), ...(w.done === true ? { done: true } : {}), ...(typeof w.after === 'string' ? { after: w.after } : {}) } : null;
         const swipes = arr<any>(m.swipes).filter((x: any): x is string => typeof x === 'string');
         // id — по нему ищется снимок мира на момент сообщения (ветка, откат).
         const id = {

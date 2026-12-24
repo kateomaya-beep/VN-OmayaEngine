@@ -7,7 +7,7 @@ import { repairChunkBreaks, storyText, stripThinkingBlocks } from './rpResponse'
 import { illustrationDirective, narratorMarksDue } from './illustrations';
 import { applyRegexRules } from './regexRules';
 import { getPresetSettings, presetForMode, settingsForMode } from './presetSettings';
-import { DRAFT_DIRECTIVE, heatOf, hideAdultTurns, standinDirective, useStandin } from './standin';
+import { DRAFT_DIRECTIVE, HANDOVER_DIRECTIVE, heatOf, hideAdultTurns, standinDirective, useStandin } from './standin';
 import { planGoesNative, modelIsVerboseThinker, prefillRoute } from './providers';
 import type { EngineDirective, EngineNote, RequestTrace, TraceSegment, TraceZone } from './requestTrace';
 import { composeThinkingPlan, fillPlan, planSteps, withoutChecks } from './thinkingPlan';
@@ -1172,9 +1172,11 @@ export async function buildRequest(
     extraDirective?: string;
     preview?: boolean;
     /** Ход пишет сменщик: его подключение и черновик основной модели. */
-    standin?: { conn: ApiConnection; draft?: string };
+    standin?: { conn: ApiConnection; draft?: string; opening?: string };
     /** Ответ основной модели — черновик для сменщика. */
     asDraft?: boolean;
+    /** Основная может передать ход сменщику меткой. */
+    mayHandOver?: boolean;
   }
 ): Promise<BuiltRequest> {
   // Для кого собираем: у основной модели и сменщика разные привычки (план, префилл).
@@ -1888,8 +1890,9 @@ export async function buildRequest(
   // сохраняется в истории (buildRequest собирает сообщения заново каждый ход).
   if (opts?.extraDirective?.trim()) tail.push('Событие или реролл', opts.extraDirective.trim());
 
-  if (opts?.standin) tail.push('Задача сменщика', expandMacros(standinDirective(opts.standin.draft), ctx));
+  if (opts?.standin) tail.push('Задача сменщика', expandMacros(standinDirective(opts.standin), ctx));
   else if (opts?.asDraft) tail.push('Черновик для сменщика', DRAFT_DIRECTIVE);
+  else if (opts?.mayHandOver) tail.push('Когда звать сменщика', HANDOVER_DIRECTIVE);
 
   // Иллюстрации в РП: модель слышит о них, только когда вышел срок «не чаще раза
   // в N ходов» — иначе ставила бы метки каждый ход, а рисовать их всё равно нельзя.

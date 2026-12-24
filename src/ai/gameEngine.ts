@@ -11,7 +11,7 @@ import { notePlan } from './requestTrace';
 import { runCompletion, modelTakesPrefill, previewRequest } from './providers';
 import { getConnection } from './connection';
 import { isFilterError } from './memoryEngine';
-import { heatOf, looksRefused, MainRefused, pickWriter, standinConnection, useStandin, writerOf } from './standin';
+import { heatOf, HandOver, hideHand, looksRefused, pickWriter, standinConnection, takeHand, useStandin, writerOf } from './standin';
 import { markMainUsage, takeLastUsage } from './tokenCalibration';
 import { getPresetSettings, presetForMode, settingsForMode, type PresetSettings } from './presetSettings';
 import { parseAiResponse, applyStatChanges, applyRelationshipChanges, extractThinking } from './responseParser';
@@ -751,10 +751,12 @@ export async function runTurn(...args: Parameters<typeof runTurnOnce>): Promise<
     return await runTurnOnce(...args);
   } catch (e) {
     const signal = args[3];
-    if (e instanceof MainRefused && !signal?.aborted) {
-      logEvent('info', 'turn', `Основная модель отказалась писать сцену — ход передан сменщику. ${e.message}`);
-      pushToast('info', `Основная модель отказалась, сцену пишет ${useStandin.getState().conn.model}`);
+    if (e instanceof HandOver && !signal?.aborted) {
+      const { asked, opening } = e.relay;
+      logEvent('info', 'turn', asked ? `Основная передала сцену сменщику${opening ? ' посреди хода' : ''}.` : `Основная отказалась писать, ход у сменщика. ${e.message}`);
+      if (!asked) pushToast('info', `Основная модель отказалась, пишет ${useStandin.getState().conn.model}`);
       args[7] = 'standin';
+      args[8] = e.relay;
       return await runTurnOnce(...args);
     }
     if (!(e instanceof ContextOverflowError) || signal?.aborted) throw e;
@@ -794,12 +796,16 @@ function narratorRequest(project: Project, state: RuntimeState, req: BuiltReques
 /** Что ушло бы модели, если отправить этот ход сейчас. В сеть ничего не уходит. */
 export async function previewTurn(project: Project, state: RuntimeState, playerMove: string) {
   const connection = pickWriter(project, state, playerMove).who === 'standin' ? standinConnection() : undefined;
-  const req = await buildRequest(project, state, playerMove, { skipVector: true, preview: true, ...(connection ? { standin: { conn: connection.conn } } : {}) });
+  const mayHandOver = !connection && project.mode === 'rp' && !!standinConnection() && useStandin.getState().when === 'relay' && useStandin.getState().choice === 'auto' && pickWriter(project, state, playerMove, 'standin').who === 'standin';
+  const req = await buildRequest(project, state, playerMove, { skipVector: true, preview: true, mayHandOver, ...(connection ? { standin: { conn: connection.conn } } : {}) });
   const ps = settingsForMode(getPresetSettings(), req.mode);
   const streamed = req.mode === 'rp' && ps.streamingEnabled;
   const { body, notes } = previewRequest({ ...narratorRequest(project, state, req, ps, connection), ...(streamed ? { onDelta: () => {} } : {}) });
   return { trace: req.trace, body, notes, tokens: req.estimatedTokens ?? 0 };
 }
+
+// Начало хода от основной модели и продолжение сменщика — один текст.
+const joinTurn = (opening: string | undefined, rest: string) => (opening ? `${opening}\n\n${rest}` : rest);
 
 // Черновик хода от основной модели. Отказ или пустота — не ошибка: сменщик напишет сам.
 async function mainDraft(project: Project, state: RuntimeState, move: string, extraDirective: string | undefined, signal: AbortSignal | undefined, onStart: () => void) {
@@ -837,10 +843,13 @@ async function runTurnOnce(
   // настроек, конкретный тип — берём его. Ролл в этом ходу не бросаем вовсе.
   forceEvent?: RandomEventType | true,
   /** Кто пишет ход, если это выбрали за движок (кнопка варианта, отказ основной). */
-  force?: 'main' | 'standin'
+  force?: 'main' | 'standin',
+  /** Ход передала основная: начало хода и уже брошенное случайное событие. */
+  relay?: HandOver['relay']
 ): Promise<TurnResult> {
   const mode = normalizeNarrativeMode(project.mode);
   const pick = pickWriter(project, state, playerMove, force);
+  if (relay?.asked) pick.adult = true;
   const connection = pick.who === 'standin' ? standinConnection() : undefined;
   const hasStandin = !!standinConnection() && mode === 'rp';
   if (pick.blocked) {
@@ -851,14 +860,16 @@ async function runTurnOnce(
   useStandin.setState({ now: connection?.conn.model ?? null });
   // Случайное событие (Batch 6 §3) и случайное СМС (Batch 8-fix) — независимые роллы.
   // Обе скрытые директивы могут прийти в один ход (событие + отдельное входящее СМС).
-  const evt = forceEvent
+  const evt = relay?.event
+    ? (relay.event as ReturnType<typeof rollRandomEvent>)
+    : forceEvent
     ? forcedEvent(project, forceEvent === true ? undefined : forceEvent)
     : rollRandomEvent(project, state);
   // Входящие СМС требуют управляющих битов, которых в текстовом РП нет: там ответ —
   // проза, и «пришлите sms_incoming» модель выполнить не может. Роллим только в новелле.
   const sms = mode === 'rp' ? { fired: false, directive: '' } : rollRandomSms(project, state);
   // Небольшой поп-ап, чтобы игрок понимал, что сейчас триггернулось (по просьбе).
-  if (evt.fired && evt.type)
+  if (evt.fired && evt.type && !relay)
     pushToast(
       'info',
       `🎲 ${forceEvent ? 'Событие' : 'Случайное событие'}: ${RANDOM_EVENT_LABELS[evt.type].ru}`
@@ -873,7 +884,7 @@ async function runTurnOnce(
       : condenseAssistantTurn(rejectedTurn, project, state) ?? rejectedTurn
     : '';
   // Отклонённую взрослую сцену основной модели не показываем.
-  const rerollDirective = rejectedText && (connection || !hasStandin || heatOf(rejectedText, useStandin.getState().words) < 3)
+  const rerollDirective = rejectedText && (connection || !hasStandin || !useStandin.getState().hide || heatOf(rejectedText, useStandin.getState().words) < 3)
     ? [
         '[REROLL] The player rejected this version of the turn:',
         rejectedText.slice(0, 1200),
@@ -888,10 +899,14 @@ async function runTurnOnce(
     connection && !force && useStandin.getState().way === 'draft'
       ? await mainDraft(project, state, playerMove, extraDirective, signal, () => onStream?.({ prose: '', thinking: `Черновик пишет ${getConnection().model}…` }))
       : undefined;
+  // Передать ход можно, только если сменщик его возьмёт (возраст) и игрок не выбрал сам.
+  const mayRefuse = hasStandin && !connection && force !== 'main' && useStandin.getState().choice !== 'main' && pickWriter(project, state, playerMove, 'standin').who === 'standin';
+  const mayHandOver = mayRefuse && useStandin.getState().when === 'relay';
   const builtAt = Date.now();
   const req = await buildRequest(project, state, playerMove, {
     extraDirective,
-    ...(connection ? { standin: { conn: connection.conn, draft: draft && storyText(draft.raw) } } : {}),
+    mayHandOver,
+    ...(connection ? { standin: { conn: connection.conn, draft: draft && storyText(draft.raw), opening: relay?.opening } } : {}),
   });
   // Сборка запроса обычно занимает доли секунды. Дольше — значит, ход ждал что-то
   // ДО модели (поиск по прошлому и т. п.), и «долго думает» — не про модель.
@@ -948,7 +963,7 @@ async function runTurnOnce(
       const thinkingNow = () =>
         [reasoningAcc.trim(), streamingThinking(acc)].filter(Boolean).join('\n\n');
       const emit = onStream
-        ? () => onStream({ prose: dropPrefill(streamingProse(acc), hidePf), thinking: thinkingNow() })
+        ? () => onStream({ prose: joinTurn(relay?.opening, dropPrefill(hideHand(streamingProse(acc)), hidePf)), thinking: thinkingNow() })
         : undefined;
       return runCompletion({
         ...base,
@@ -979,13 +994,22 @@ async function runTurnOnce(
       return fixed;
     };
     // Основная отказалась, а сменщик есть и сцену взять может — отдаём ход ему.
-    const handOver = hasStandin && !connection && force !== 'main' && useStandin.getState().onRefusal && useStandin.getState().choice !== 'main';
     const refused = (why: string) => {
-      if (handOver && pickWriter(project, state, playerMove, 'standin').who === 'standin') throw new MainRefused(why);
+      if (mayRefuse) throw new HandOver(why, { asked: false, event: evt });
     };
+    let done = false;
     const askMain = async (extra?: string) => {
       try {
-        return unseam(await ask(extra));
+        const got = takeHand(unseam(await ask(extra)));
+        if (got.hand === 'over' && mayHandOver) {
+          // Меньше пары фраз — не начало хода, а разбег: сменщик напишет ход целиком.
+          const { prose } = parseRpResponse(got.text, { userName, guard: ps.impersonationGuard, prefill: hidePf });
+          // Начало хода показало, что в сцене кто-то младше 18: дальше сцены не будет.
+          if (pickWriter(project, state, playerMove, 'standin', prose).blocked) return got.text;
+          throw new HandOver('метка', { asked: true, opening: prose.trim().length > 80 && !looksRefused(prose) ? prose.trim() : undefined, event: evt });
+        }
+        done = got.hand === 'back';
+        return got.text;
       } catch (e) {
         if (isFilterError(e)) refused((e as Error).message);
         throw e;
@@ -1001,6 +1025,10 @@ async function runTurnOnce(
       logEvent('warn', 'llm', 'Ответ пустой — повторяю запрос с явным напоминанием формата');
       rawRp = await askMain(RP_RETRY_HINT);
       rp = parseRpResponse(rawRp, { userName, guard: ps.impersonationGuard, prefill: hidePf });
+    }
+    if (connection && relay?.opening && rp.prose.trim()) {
+      rawRp = joinTurn(relay.opening, rawRp.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').trim());
+      rp = { ...rp, prose: joinTurn(relay.opening, rp.prose) };
     }
     if (!rp.prose.trim()) {
       refused('Два пустых ответа подряд.');
@@ -1088,7 +1116,7 @@ async function runTurnOnce(
       forceCompress: (req.droppedUnfolded ?? 0) > 0 && !req.systemOverBudget,
     });
     if (!hasStandin) return { turn, raw: rawRp, state: applied.state, compressDue: applied.compressDue };
-    const writer = writerOf(pick, rp.prose);
+    const writer: TurnWriter = { ...writerOf(pick, rp.prose, done), ...(relay?.opening ? { after: getConnection().model || '?' } : {}) };
     const h = [...applied.state.history];
     h[h.length - 1] = { ...h[h.length - 1], writer };
     return { turn, raw: rawRp, state: { ...applied.state, history: h }, compressDue: applied.compressDue, writer, draft };

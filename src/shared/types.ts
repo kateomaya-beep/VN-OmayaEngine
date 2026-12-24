@@ -1683,8 +1683,12 @@ export interface TurnWriter {
   model: string;
   /** Писал сменщик, а не основная модель. */
   standin?: boolean;
-  /** Взрослая сцена: основной модели её текст не показываем. */
+  /** Взрослая сцена: пока она идёт, её ведёт сменщик. */
   adult?: boolean;
+  /** Сменщик закончил сцену: следующий ход — основной модели. */
+  done?: boolean;
+  /** Начало хода написала эта модель, дальше — model. */
+  after?: string;
 }
 
 export type LlmRole = 'system' | 'user' | 'assistant';

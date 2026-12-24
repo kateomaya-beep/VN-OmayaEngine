@@ -27,7 +27,7 @@ beforeEach(() => {
   useConnection.getState().setConnection({ provider: 'openai-compatible', baseUrl: 'https://main.test/v1', model: 'neon' });
   setApiKey('openai-compatible', 'main-key');
   setApiKey(STANDIN_KEY_ROLE, 'glm-key');
-  useStandin.getState().set({ enabled: true, conn: { provider: 'openai-compatible', baseUrl: 'https://glm.test/v1', model: 'glm' }, way: 'replace', prompt: 'МОИ ПРАВИЛА', words: '', onRefusal: true, hide: true, contextBudget: undefined });
+  useStandin.getState().set({ enabled: true, conn: { provider: 'openai-compatible', baseUrl: 'https://glm.test/v1', model: 'glm' }, when: 'words', way: 'replace', prompt: 'МОИ ПРАВИЛА', words: '', hide: true, contextBudget: undefined });
   useStandin.setState({ choice: 'auto' });
   reply = (s) => ok((s.model === 'glm' ? 'Ночь длилась долго.' : 'Обычный ответ.') + STATE('Они стали ближе'));
   vi.stubGlobal('fetch', async (u: string, init: any) => {
@@ -37,15 +37,20 @@ beforeEach(() => {
     const s = { model: b.model, key: `${h.get('authorization') ?? ''}`, text: JSON.stringify(b.messages) };
     expect(String(u) + (h.get('x-target-url') ?? h.get('x-proxy-target') ?? '')).toContain(b.model === 'glm' ? 'glm.test' : 'main.test');
     sent.push(s);
-    return reply(s);
+    const res = reply(s);
+    if (!b.stream || !res.ok) return res;
+    const content = (await res.json()).choices[0].message.content;
+    return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
   });
 });
 afterEach(() => vi.unstubAllGlobals());
 
 it('накал: явная сцена, быт, ругань и свои слова', () => {
-  expect(heatOf('Она стонет, я снимаю с неё трусики, секс')).toBeGreaterThanOrEqual(5);
+  expect(heatOf('Она стонет, я снимаю с неё трусики, секс')).toBeGreaterThanOrEqual(3);
   expect(heatOf('Блядь, деньги кончились, член команды опоздал')).toBeLessThan(3);
   expect(heatOf('Готовим ужин, она целует меня в щёку')).toBeLessThan(3);
+  expect(heatOf('Давай обсудим секс. Оргазм, презерватив, минет: что ты об этом думаешь?')).toBeLessThan(3);
+  expect(heatOf('— «Он вошёл в неё, трахал, клитор», — читает она вслух и смеётся.')).toBeLessThan(3);
   expect(heatOf('Хочу кекс')).toBe(0);
   expect(heatOf('Хочу кекс', 'кекс, пошали')).toBe(3);
 });
@@ -102,9 +107,6 @@ it('отказ основной — ошибкой фильтра или тек�
     expect(r.writer?.model).toBe('glm');
   }
   expect(looksRefused('«Я не могу помочь тебе», — сказала Мира.')).toBe(false);
-  useStandin.getState().set({ onRefusal: false });
-  reply = () => new Response(JSON.stringify({ error: { message: 'PROHIBITED_CONTENT' } }), { status: 400 });
-  await expect(runTurn(g.project, g.state, 'Обнимаю её')).rejects.toThrow();
 });
 
 it('младше 18 в сцене — сменщик не берёт ни сам, ни по кнопке, ни после отказа', async () => {
@@ -139,4 +141,59 @@ it('предпросмотр показывает того же писателя
   const r = await runTurn(g.project, game().state, HOT);
   expect(sent.at(-1)!.model).toBe('neon');
   expect(r.writer).toBeUndefined();
+});
+
+const OPEN = 'Мира тянет тебя за рубашку в спальню, смеётся и гасит свет. За окном шумит дождь, и дверь закрывается сама.';
+it('эстафета: разговор о сексе пишет основная, графику с середины хода — сменщик, потом отдаёт обратно', async () => {
+  useStandin.getState().set({ when: 'relay', hide: false });
+  const g = game();
+  const talk = await runTurn(g.project, g.state, 'Слушай, а как ты вообще относишься к сексу на первом свидании? Оргазм важен?');
+  expect(sent.map((s) => s.model)).toEqual(['neon']);
+  expect(sent[0].text).toContain('<handover/>');
+  reply = (s) => ok(s.model === 'neon' ? `<think>скоро <handover/>, но не сразу</think>${OPEN}\n<handover/>` : 'Дальше пишет другой: он вошёл в неё.' + STATE('Стали ближе'));
+  const shown: string[] = [];
+  const a = await runTurn(g.project, talk.state, 'Иду за ней', undefined, undefined, (x) => shown.push(x.prose));
+  expect(sent.map((s) => s.model)).toEqual(['neon', 'neon', 'glm']);
+  expect(sent[2].text).toContain(`<beginning>\\n${OPEN}`);
+  expect(a.raw).toContain(`${OPEN}\n\nДальше пишет другой`);
+  expect(a.raw).not.toMatch(/handover|<think/);
+  expect(shown.join('')).not.toContain('handover');
+  expect(shown.at(-1)).toContain(OPEN);
+  expect(a.writer).toEqual({ model: 'glm', standin: true, adult: true, after: 'neon' });
+  // Сцена идёт — сменщик сразу, без лишнего запроса; закончил — следующий ход у основной.
+  reply = () => ok('Она стонет и затихает.\n<handback/>' + STATE());
+  const b = await runTurn(g.project, a.state, 'Обнимаю крепче');
+  expect(sent.at(-1)!.model).toBe('glm');
+  expect(sent).toHaveLength(4);
+  expect(b.writer?.done).toBe(true);
+  expect(b.raw).not.toContain('handback');
+  reply = () => ok('Утро.' + STATE());
+  const c = await runTurn(g.project, b.state, 'Целую её бёдра');
+  expect(sent.at(-1)!.model).toBe('neon');
+  expect(sent.at(-1)!.text).toContain('Дальше пишет другой');
+  expect(c.writer).toEqual({ model: 'neon' });
+});
+
+it('одна метка без текста — ход целиком у сменщика; «только после отказа» о метке не говорит', async () => {
+  useStandin.getState().set({ when: 'relay' });
+  reply = (s) => ok(s.model === 'neon' ? '<handover/>' : 'Всё написал сам.' + STATE());
+  const g = game();
+  const r = await runTurn(g.project, g.state, HOT);
+  expect(r.writer).toEqual({ model: 'glm', standin: true, adult: true });
+  expect(sent[1].text).not.toContain('<beginning>');
+  sent.length = 0;
+  useStandin.getState().set({ when: 'refusal' });
+  reply = (s) => ok(s.model === 'neon' ? 'Извините, я не могу продолжить этот запрос.' : 'Готово.' + STATE());
+  await runTurn(g.project, g.state, HOT);
+  expect(sent.map((s) => s.model)).toEqual(['neon', 'glm']);
+  expect(sent[0].text).not.toContain('handover');
+});
+
+it('в начале хода оказался младше 18 — метка сцену не передаёт', async () => {
+  useStandin.getState().set({ when: 'relay' });
+  reply = () => ok(`${OPEN} «Мне 15 лет», — говорит она.\n<handover/>`);
+  const g = game();
+  const r = await runTurn(g.project, g.state, 'Иду за ней');
+  expect(sent.every((s) => s.model === 'neon')).toBe(true);
+  expect(r.raw).toContain('Мне 15 лет');
 });
