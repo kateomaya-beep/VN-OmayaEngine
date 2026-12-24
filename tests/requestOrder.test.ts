@@ -226,14 +226,14 @@ it('план из пресета уходит в тегах даже думаю�
   useOpenWorld();
   let req = await buildRequest(g.project, g.state, 'х');
   expect(req.prefill).toBe('<thinking>\n');
-  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*17\. CONFLICT:/);
+  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*16\. CONFLICT:/);
   expect(endOf(req)).not.toMatch(/\{\{/);
   expect(req.system).not.toContain('CHECK:');
   expect(req.system).not.toContain('KNOWLEDGE: each fact');
   useOpenWorld((b) => (b.builtinKey === 'rp_ow_romance' ? { ...b, enabled: false } : b));
   req = await buildRequest(g.project, g.state, 'х');
   expect(endOf(req)).not.toContain('CLOSENESS');
-  expect(endOf(req)).toContain('16. CONFLICT:');
+  expect(endOf(req)).toContain('15. CONFLICT:');
   // Выключенный блок плана важнее общей настройки.
   patch({ guidedThinking: true });
   useOpenWorld((b) => (b.builtinKey === 'rp_thinking_plan' ? { ...b, enabled: false } : b));
@@ -291,10 +291,10 @@ it('«Сюжет не ждёт игрока»: ничто в запросе не
   patch({ activeRpPreset: '', altRpPresets: [] });
 });
 
-it('выдумка управляется галочками: выключены лор, НПС и секреты — о них нет ни слова', async () => {
+it('выдумка управляется галочками: выключены лор и НПС — о них нет ни слова', async () => {
   const g = game();
-  useOpenWorld((b) => (['rp_ow_worldgen', 'rp_ow_npc', 'rp_ow_secrets'].includes(b.builtinKey) ? { ...b, enabled: false } : b));
+  useOpenWorld((b) => (['rp_ow_worldgen', 'rp_ow_npc'].includes(b.builtinKey) ? { ...b, enabled: false } : b));
   const all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
-  for (const s of ['LORE:', 'NEW FACE', 'SECRET:', 'may invent places', 'Every new person', 'World building', 'Small secrets']) expect(all).not.toContain(s);
+  for (const s of ['LORE:', 'NEW FACE', 'may invent places', 'Every new person', 'World building']) expect(all).not.toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });

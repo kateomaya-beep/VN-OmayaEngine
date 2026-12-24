@@ -56,14 +56,6 @@ CHECK: ECHO: the opening, one gesture and one phrase from your last two replies.
 - You know much more than you show. Let it out through habits, objects, slips and gossip, not a biography on arrival.
 - Good side characters return, changed by what has happened since. Record a new person in the state block at once: dossier with their history, personality, tags.
 CHECK: NEW FACE: is someone new here, or due to come back? Name (not the first that came to mind), want, odd trait, piece of past, tie to somebody else. "Nobody" is fine.` },
-  { key: "rp_ow_secrets", name: "🤫 Мини-секреты", content: `Small secrets. Now and then a person or place has something they keep to themselves.
-- Human size: a hidden debt, a lie about a job, an unsent letter, a second phone, a friendship nobody should know of, a petty theft long ago. No murders, conspiracies, secret identities or lost twins unless the story is already about that.
-- It must follow from who they are, and explain something in how they behave. A secret that changes nothing is not needed.
-- Not everyone has one, and never a new one every turn. Two or three alive at a time is plenty.
-- Show the edge only: a pause, a changed subject, a detail that does not add up. Never announce that there is a secret. It comes out when someone finds it, asks well, or it slips.
-- Whoever does not know it does not act on it. Keep it the same until revealed: note it briefly in that person's tags as "hides: …".
-- Never invent a secret for {{user}}.
-CHECK: SECRET: does somebody here hide something small, old or new? What edge of it shows now, if any? "None" is the usual answer.` },
   { key: "rp_ow_dialogue", name: "◆ Диалоги и голос", content: `Dialogue is people talking, not information being delivered.
 - Talk may wander. In a calm, domestic or intimate scene, chatting about nothing, teasing, sharing food, a silly argument or a comfortable pause is the scene. It needs no purpose.
 - A character brings their own material: something they remembered, noticed, read, suggest, regret, are still chewing on. They think aloud, change the subject, come back to it, contradict themselves.
@@ -84,6 +76,7 @@ CHECK: PSYCHE (up to three lines for the main character here): which trait and w
 - Choose, do not blurt. Think of two or three possible details and take the one that is a real find: it belongs to this place, explains something or ties to someone, and can matter later. The first idea is usually the common one; the weirdest is usually noise.
 - Everything invented must be possible in this world and survive the question "why is it so?". One strong detail per scene beats five.
 - Connect things. New lore grows from what exists: the landlady's brother, the closed factory, last winter's accident. Lore pays off when it touches someone's life.
+- You are free here: a person or a place may have something small left unsaid, if it suits them. No obligation, no announcement.
 - Plant loose threads: a rumour, an odd habit, an unfinished story. Some come back later, some never do.
 - Lore comes through use: an object, a quarrel, a sign on a door, a story told badly. A character who loves telling stories may tell one at length.
 - Keep it: what you invented stays true. Record places in the state block's locations, people in characters.
@@ -228,14 +221,18 @@ const PAST_TEXTS: Record<string, number[]> = {
   rp_ow_drive: [2216851588],
   rp_ow_psyche: [279792429],
   rp_ow_npc: [1724966285],
-  rp_ow_worldgen: [3030741272],
+  rp_ow_worldgen: [2805339044, 3030741272],
 };
+
+// «Мини-секреты» из пресета убраны: осталась одна лёгкая строка в «Генераторе мира».
+// Нетронутый блок уходит и из сохранённых пресетов, правленый остаётся.
+const isDroppedSecrets = (b: PromptBlock) => b.builtinKey === 'rp_ow_secrets' && hash(b.content.trim()) === 4109558085;
 
 export function refreshOpenWorld(p: PromptPreset): PromptPreset {
   const fresh = new Map(openWorldBlocks().map((b) => [b.builtinKey, b]));
   return {
     ...p,
-    blocks: p.blocks.map((b) => {
+    blocks: p.blocks.filter((b) => !isDroppedSecrets(b)).map((b) => {
       const next = fresh.get(b.builtinKey);
       return next && PAST_TEXTS[b.builtinKey ?? '']?.includes(hash(b.content.trim())) ? { ...b, name: next.name, content: next.content } : b;
     }),
