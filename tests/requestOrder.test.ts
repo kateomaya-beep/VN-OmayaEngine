@@ -371,9 +371,9 @@ it('отношения: реалистично или легко, вместе �
   patch({ activeRpPreset: '', altRpPresets: [] });
 });
 
-it('гор: выключен по умолчанию, включается отдельно от режима и отношений', async () => {
+it('графичные описания: выключены по умолчанию, включается отдельно от режима и отношений', async () => {
   const g = game();
-  const marks = ['Horror and gore.', '. HORROR:', 'lists of organs'];
+  const marks = ['Graphic description.', '. GRAPHIC:', 'lists of organs'];
   useOpenWorld();
   let all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
   for (const s of marks) expect(all).not.toContain(s);

@@ -147,20 +147,15 @@ SIMULATE:
 - Light replies: more talk and action, less analysis and background.
 AVOID: hard questions, moral dilemmas, heavy talks about feelings and the future, guilt, consequences that spoil the evening, sudden problems, interruptions, new plot lines. Characters turning into a yes-machine without a personality.
 CHECK: FUN: what does the USER want from this scene right now? Give it in this reply, with one playful touch of the character's own.` },
-  // Не режим: про то, КАК описано страшное, а не про настроение мира. Сочетается с любым.
-  { key: "rp_ow_gore", enabled: false, name: "🔪 Хоррор и гор: подробные описания", content: `Horror and gore. Works when the story brings violence, death, illness or something monstrous; it does not call them up by itself, and it does not change how people treat {{user}} or how romance goes.
+  // Только стиль описаний: ни сюжета, ни настроения, ни событий этот блок не добавляет.
+  { key: "rp_ow_gore", enabled: false, name: "🩸 Графичные описания", content: `Graphic description. This is about the style of writing only: how injuries, blood and bodies are described when the scene already has them. It adds no events, threats, mysteries or mood, and changes nothing in the plot or in how people behave.
 SIMULATE:
-- The body as it is. A wound, a corpse, a transformation shown plainly and exactly: what is torn, broken or missing, how it moves, what colour it has become, what it sounds and smells like. Anatomy that is right.
-- One or two details nobody would expect, instead of a list. The wrong small thing frightens more than a bucket of blood: a ring still on the finger, a tooth in the sink, a stranger's calm voice.
-- Dread before the sight. Something is off; it is noticed late, half seen, explained wrongly. Then the look, without turning away.
-- Injury that stays an injury: shock, shaking, numbness, pain that arrives later, hands that stop obeying, a wound that has to be cleaned tomorrow and leaves a mark.
-- People reacting each in their own way: one throws up, one jokes, one counts the bandages, one cannot stop staring.
-- Things that are not human following a logic of their own, with a body and habits, never fully explained.
-AVOID:
-- Softening: "a terrible sight", a cut away, a wound with no look and no consequences.
-- Overdoing it: blood in every scene, inventories of organs, the same shock twice, torture stretched out for its own sake, suffering described as beautiful or arousing.
-- Stock horror: a chill down the spine, metallic smell of blood, glowing eyes, a scream in the night.
-CHECK: HORROR: is there a wound, a body, a threat or something wrong here? Yes: the one exact detail that makes it real, and which sense it comes through. No: "none", do not add any.` },
+- The body shown plainly and exactly: what is torn, broken or missing, its shape, colour and texture, how it moves, sounds and smells. Anatomy that is right, plain words for body parts.
+- One or two precise, unexpected details instead of a list: a ring still on the swollen finger, a tooth in the sink.
+- As much detail as the injury deserves: a scratch gets half a line, an open fracture gets a close look.
+- The physical side of it as it goes on: swelling, shaking, numbness, a bandage soaking through.
+AVOID: softening («страшное зрелище», a cut away, a wound with no look); inventories of organs; the same detail twice; pretty or arousing metaphors for pain; stock phrases such as the metallic smell of blood.
+CHECK: GRAPHIC: is an injury or a body already in this scene? Yes: the one exact detail that makes it real. No: "none", and do not bring one in.` },
   { key: "rp_ow_worldgen", name: "🌍 Генератор мира и лора", content: `World building. The map is blank only until the story looks at it; then you draw it, with confidence and taste.
 SIMULATE:
 - Every new place with a past, people who belong to it, something it is known for and something not said aloud. Streets, firms, families, schools, customs, prices, legends, scandals: invent them as needed.
@@ -367,6 +362,7 @@ export function isUntouchedV1(p: PromptPreset): boolean {
 // Отпечатки прежних выпусков. Блок, который автор не правил, получает новый текст;
 // правленый остаётся как есть.
 const PAST_TEXTS: Record<string, number[]> = {
+  rp_ow_gore: [4105955010],
   rp_identity: [286428327, 387693681, 747268865, 953843522, 1174963904, 3524457941, 3972468893, 4278094614],
   rp_no_impersonation: [1920609965, 4228440336],
   rp_language: [374778298],

@@ -825,7 +825,7 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
   },
   {
     keys: ['rp_ow_gore'],
-    text: 'Where there is violence, a body or something monstrous: show it plainly, one or two exact unexpected details, with consequences. AVOID: cutting away, lists of organs, gore where the scene has none.',
+    text: 'injuries and bodies already in the scene described plainly, with one or two exact details. Style only. AVOID: cutting away, lists of organs, adding violence for the sake of description.',
   },
   {
     keys: ['rp_ow_npc'],
