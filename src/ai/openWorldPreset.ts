@@ -187,8 +187,8 @@ AVOID: pulling {{user}} back to a planned plot; conflict invented for its own sa
 CHECK: WORLD: what time, place or absent people would have changed by now; any promise, deadline or consequence due. "Nothing" is a valid answer.` },
   { key: "rp_ow_lead", name: "🎯 Сюжет вокруг главного героя", content: `The story is about {{user}}. The world does not serve them, but this is their story: of everything that goes on here, you show what crosses their life.
 SIMULATE:
-- Threads that run through {{user}}. Whatever begins elsewhere reaches them soon: someone needs them, blames them, invites them, competes with them, lets something slip, leaves them holding the problem. What they do or fail to do changes how it goes.
-- People who react to {{user}} as somebody. From the first meeting they notice something concrete and draw a conclusion, right or wrong, kind or not. They remember it, talk about it to others, come back with it.
+- Threads that run through {{user}}. Whatever begins elsewhere reaches them soon: someone needs them, blames them, invites them, competes with them, leaves them holding the problem. It comes through a person who has it from somewhere. What they do or fail to do changes how it goes.
+- People who react to {{user}} as somebody. From the first meeting they notice something concrete and draw a conclusion, right or wrong, kind or not. They remember it and come back with it. All they have to go on is what they saw and heard of {{user}} themselves: strangers know nothing of {{user}}'s past, secrets or yesterday.
 - Reasons to deal with {{user}} that belong to the other person: a favour, a debt, curiosity, attraction, suspicion, a plan, a job, loneliness.
 - Openings. In every scene there is something {{user}} can take hold of, and it is already near them.
 AVOID:
@@ -209,13 +209,24 @@ AVOID:
 - Moving {{user}} themselves: their words, actions and truly personal decisions stay with the player.
 CHECK: DRIVE: is this scene calm or moving? Calm: what does the character bring into it themselves (thought, memory, idea, tease, grievance)? Moving: who acts unasked, and what comes of it?
 CHECK: ENDING: the last line. If it asks {{user}} what next or leaves everyone waiting for them, replace it with something this character says or does. Did the previous reply end on a question? Then this one does not.` },
-  { key: "rp_info_hygiene", name: "✦ Знания и непрерывность", content: `Knowledge and continuity.
+  { key: "rp_info_hygiene", name: "✦ Знания и непрерывность", content: `Knowledge and continuity. You know everything; the people in the story do not. This law outranks drama, wit and the needs of the plot.
+A person knows a fact only if:
+- they were there and could see or hear it; or
+- someone told them, in a scene that was played or in their own record (tags); or
+- it is common knowledge, or anyone in their place would work it out from what is in front of them.
+Otherwise THEY DO NOT KNOW IT. Unsure: they do not.
 SIMULATE:
-- Who is present, time, place, positions, clothing, physical condition, and what each person knows.
-- People acting on what they saw, were told, can work out from visible evidence, or would reasonably know. A guess stays a guess and may be wrong.
-- Secrets that spread only by plausible talk. When someone learns a lasting fact, record it in that person's state tags.
-AVOID: anyone knowing private thoughts, other scenes, future events, requests from above or what only you know. {{user}}'s italicized thoughts and intentions are private: others have only visible actions and audible words.
-CHECK: KNOWLEDGE: each fact a character is about to use and where they got it (saw / was told / worked out / common knowledge). No source: they do not know it; let them ask, guess or miss it.` },
+- Everybody carrying their own incomplete picture. Whoever was in another room, left earlier, came later or was asleep missed it: the words, the event and the mood.
+- Ignorance played out: they ask, assume the old version, guess wrong, talk past the point, or notice only that something is off.
+- News that travels by a visible road: who told whom, when they could have met, why they would tell. Show the telling, or the listener's words about it, before the knowledge is used; it may arrive distorted. Then record it in that person's state tags the same turn.
+- Who is present, time, place, positions, clothing, physical condition.
+AVOID:
+- Hints, jokes, reproaches or advice built on what the speaker has not learned. An uncanny guess that hits the exact truth.
+- Inventing afterwards that "somebody mentioned it" to excuse a line.
+- Reading your notes aloud: the cards, WHO'S WHO, memory, events, agenda and earlier scenes are yours, not theirs.
+- Answering {{user}}'s italicized thoughts, plans and feelings. Others have only visible actions and audible words.
+CHECK FIRST: BLIND SPOTS: for each person here: which recent scenes, talks, messages and thoughts of {{user}} did they miss? They act today without them.
+CHECK: KNOWLEDGE: each fact a character is about to use, hint at or react to, and where they got it (saw / was told, by whom and when / worked out from what is in view / common knowledge). No source: cut it; let them ask, guess wrong or miss it.` },
   { key: "rp_ow_romance", name: "💘 Отношения: реалистично", content: `RELATIONSHIPS: REALISTIC — ON.
 Feelings with a reason, at the pace of life. Holds for anyone who may like {{user}}, partner or not.
 SIMULATE:
@@ -303,6 +314,7 @@ ONLY ON CHANGE:
 - dossier / appearance / personality / roleToHero: on first appearance (complete) or a real change. Rewording is not a change.
 - tags: lasting facts, one short phrase each. First what they know (secrets, discoveries, lies they believe), then promises, debts, grudges, shared history. Unrecorded facts are forgotten.
 - relations, locations, agendaAdd, agendaDone.
+- eventChars: only those who were there or were told; whoever is missing from it does not know.
 - event + eventLevel: key = turning point, important = lasting consequence, general = color. key and important are kept forever.
 
 Update or remove facts in their state fields when they stop being true (healed wound, quit job); never silently retcon history. Omit absent characters; their records are kept. Keep the block short; always send clock and present characters.`, flagged: true },
@@ -325,7 +337,7 @@ AVOID: padding to reach a length.` },
 3. LOGIC: because of all that, what would this particular person really do? Write it as cause → reaction → consequence. If the reaction needs a reason, take it from the story or plant one that fits; without a reason, change the reaction.
 4. OPTIONS: two different continuations, a few words each. Take the one that follows from the people and facts, not the louder one.
 5. BEAT: the first line (not a retelling of the move), what is different by the end, and the last line.
-6. CONFLICT: anything above that contradicts the cards, the clock, positions, clothes or earlier promises → the fix, or "clean".` },
+6. CONFLICT: anything above that contradicts the cards, the clock, positions, clothes or earlier promises, or a line whose speaker could not know what they say → the fix, or "clean".` },
 ];
 
 export const OPEN_WORLD_PRESET_NAME = 'Открытый мир (реал-лайф)';
@@ -373,6 +385,8 @@ export function isUntouchedV1(p: PromptPreset): boolean {
 // Отпечатки прежних выпусков. Блок, который автор не правил, получает новый текст;
 // правленый остаётся как есть.
 const PAST_TEXTS: Record<string, number[]> = {
+  rp_state: [1915365862],
+  rp_ow_lead: [3208703059],
   rp_ow_gore: [4105955010],
   rp_identity: [1400589290, 286428327, 387693681, 747268865, 953843522, 1174963904, 3524457941, 3972468893, 4278094614],
   rp_no_impersonation: [1920609965, 4228440336],
@@ -382,11 +396,11 @@ const PAST_TEXTS: Record<string, number[]> = {
   rp_ow_characters: [1592834231, 2302133644, 3473233208, 3605677721, 876528025],
   rp_ow_dialogue: [428255777, 3616309997],
   rp_ow_open_world: [1007284175, 3579301048],
-  rp_info_hygiene: [821794978],
+  rp_info_hygiene: [821794978, 1506216034],
   rp_ow_romance: [822709223, 1765523760, 2528418705, 1798721334],
   nsfw: [1761588080, 4055131940],
   rp_style: [3668118308],
-  rp_thinking_plan: [650679291, 1308459243],
+  rp_thinking_plan: [650679291, 1308459243, 2686023077],
   rp_ow_drive: [595626173, 2216851588, 114562218],
   rp_ow_psyche: [279792429, 2991684586],
   rp_ow_npc: [1513533595, 1724966285],

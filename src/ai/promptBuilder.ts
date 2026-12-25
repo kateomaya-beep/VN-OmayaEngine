@@ -729,7 +729,7 @@ async function buildMemoryPlan(
     if (!forStandin && s.enabled && s.hide) hits = hits.filter((h) => heatOf(h.text, s.words) < 6);
     if (hits.length) {
       mb.push(
-        `EARLIER PASSAGES (verbatim, matched to the current scene; already happened):\n${hits
+        `EARLIER PASSAGES (verbatim, matched to the current scene; already happened; only those who were there know it):\n${hits
           .map((h) => `[turn ${h.turn}] ${h.text}`)
           .join('\n\n')}`
       );
@@ -763,10 +763,6 @@ async function buildMemoryPlan(
 // (после всей истории). Новелла и РП называют одни и те же блоки по-разному, поэтому
 // у напоминания два ключа — иначе в РП оно бы просто не срабатывало.
 const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
-  {
-    keys: ['info_hygiene', 'rp_info_hygiene'],
-    text: 'Knowledge: characters know only what they witnessed or were told. Thoughts are not heard. Unsure → they do not know.',
-  },
   {
     keys: ['realistic_conduct', 'rp_realistic_conduct'],
     text: 'Realism: nobody owes the hero agreement. If someone would refuse, push back, be busy, hurt or jealous — write that and let it stand this turn. Affection is not compliance.',
@@ -838,6 +834,12 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
   {
     keys: ['rp_ow_open_world'],
     text: "SIMULATE: the world answers the player's choice and keeps moving offscreen. AVOID: steering back to a plot.",
+  },
+  {
+    // Последним: напоминания выше просят людей больше говорить и действовать, и без этой
+    // границы модель берёт материал для реплик из своих записей.
+    keys: ['info_hygiene', 'rp_info_hygiene'],
+    text: 'Knowledge, above all of these: characters know only what they witnessed or were told. Whoever was absent has not heard of it. Thoughts are not heard. Memory, events and WHO\'S WHO are your notes, not theirs. Unsure → they do not know: no hint, joke or guess about it.',
   },
 ];
 
@@ -932,14 +934,14 @@ function gameMasterBlock(state: RuntimeState): string {
     const always = [...milestones, ...skips].filter((e, i, a) => a.indexOf(e) === i && !ordinary.includes(e));
     if (always.length) {
       parts.push(
-        `MILESTONES (the story is past these; never undo or replay):\n${always
+        `MILESTONES (the story is past these; never undo or replay; in brackets: who was involved, others know of it only if told):\n${always
           .slice(-20)
           .map(line)
           .join('\n')}`
       );
     }
     if (ordinary.length) {
-      parts.push(`Recent events (already happened):\n${ordinary.map(line).join('\n')}`);
+      parts.push(`Recent events (already happened; in brackets: who was involved, others know of it only if told):\n${ordinary.map(line).join('\n')}`);
     }
   }
 
@@ -1259,12 +1261,12 @@ export async function buildRequest(
     lorebook: () => `== ACTIVE LOREBOOK ENTRIES ==\n${lorebookText}`,
     characters: () => {
       if (!cacheMode)
-        return `== WHO'S WHO (single roster: identity + card + current state) ==\n${whoIsWhoBlock(project, state, onScreenIds, ctx, mode, recentText)}`;
+        return `== WHO'S WHO (single roster: identity + card + current state; your notes, nobody in the story has read them) ==\n${whoIsWhoBlock(project, state, onScreenIds, ctx, mode, recentText)}`;
       const lv = { live: [] as string[] };
       const sheets = whoIsWhoBlock(project, state, onScreenIds, ctx, mode, recentText, lv);
       liveChars = lv.live;
       return sheets
-        ? `== WHO'S WHO (character sheets; each person's current state is in CHARACTERS NOW, after the story) ==\n${sheets.replace(/^\n+/, '')}`
+        ? `== WHO'S WHO (character sheets; each person's current state is in CHARACTERS NOW, after the story; your notes, nobody in the story has read them) ==\n${sheets.replace(/^\n+/, '')}`
         : '';
     },
     manifest: () => `== ASSET MANIFEST ==\n${assetManifest(project)}`,

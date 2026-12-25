@@ -226,14 +226,14 @@ it('план из пресета уходит в тегах даже думаю�
   useOpenWorld();
   let req = await buildRequest(g.project, g.state, 'х');
   expect(req.prefill).toBe('<thinking>\n');
-  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*DESIRE:[\s\S]*19\. CONFLICT:/);
+  expect(endOf(req)).toMatch(/3\. BLIND SPOTS:[\s\S]*4\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*DESIRE:[\s\S]*20\. CONFLICT:/);
   expect(endOf(req)).not.toMatch(/\{\{/);
   expect(req.system).not.toContain('CHECK:');
   expect(req.system).not.toContain('KNOWLEDGE: each fact');
   useOpenWorld((b) => (b.builtinKey === 'rp_ow_romance' ? { ...b, enabled: false } : b));
   req = await buildRequest(g.project, g.state, 'х');
   expect(endOf(req)).not.toContain('CLOSENESS');
-  expect(endOf(req)).toContain('18. CONFLICT:');
+  expect(endOf(req)).toContain('19. CONFLICT:');
   // Выключенный блок плана важнее общей настройки.
   patch({ guidedThinking: true });
   useOpenWorld((b) => (b.builtinKey === 'rp_thinking_plan' ? { ...b, enabled: false } : b));
@@ -398,5 +398,24 @@ it('«Смут» и «Чилл» ведут темп сами: правил о �
     expect(all).toContain(mark);
     for (const s of ['. EDGE:', '. CLOSENESS:', 'RELATIONSHIPS: REALISTIC', 'never frozen']) expect(all).not.toContain(s);
   }
+  patch({ activeRpPreset: '', altRpPresets: [] });
+});
+
+it('знания: слепые зоны проверяются до реплик, граница — последнее напоминание, записи движка подписаны', async () => {
+  const g = game();
+  g.state.gm.events = [{ id: 'e', turn: 1, summary: 'Мира призналась Лене', chars: ['Мира', 'Лена'], level: 'key' } as any];
+  useOpenWorld();
+  const req = await buildRequest(g.project, g.state, 'х');
+  const end = endOf(req);
+  expect(req.system).toContain('THEY DO NOT KNOW IT');
+  expect(req.system).not.toMatch(/CHECK( FIRST)?:/);
+  expect(end.indexOf('BLIND SPOTS:')).toBeLessThan(end.indexOf('VOICE:'));
+  expect(end.indexOf('Knowledge, above all of these')).toBeGreaterThan(end.indexOf("The story runs through the player's character"));
+  const all = JSON.stringify(req);
+  expect(all).toMatch(/others know of it only if told\):\\+n- [^\n]*Мира призналась Лене \(Мира, Лена\)/);
+  expect(all).toContain('nobody in the story has read them');
+  useOpenWorld((b) => (b.builtinKey === 'rp_info_hygiene' ? { ...b, enabled: false } : b));
+  const off = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
+  for (const s of ['BLIND SPOTS', 'Knowledge, above all']) expect(off).not.toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });

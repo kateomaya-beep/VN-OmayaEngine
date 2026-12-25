@@ -25,12 +25,14 @@ export interface PlanInput {
 // СТРОКИ CHECK. Любой блок, в том числе свой, может принести в план шаг: строка
 // «CHECK: …» в его тексте уходит не в правила, а в план. Собирать шаги по ключам
 // умеет только встроенные блоки — свой блок автора план раньше просто не видел.
-const CHECK_RE = /^[ \t]*CHECK:[ \t]*(.+)$/gm;
+// «CHECK FIRST: …» встаёт раньше остальных: то, без чего нельзя придумывать реплики.
+const CHECK_RE = /^[ \t]*CHECK( FIRST)?:[ \t]*(.+)$/gm;
 
 export const withoutChecks = (content: string) => content.replace(CHECK_RE, '').replace(/\n{3,}/g, '\n\n').trim();
 
 export function blockChecks(blocks: PromptBlock[]): string[] {
-  return blocks.filter((b) => b.enabled && !b.dynamic).flatMap((b) => [...b.content.matchAll(CHECK_RE)].map((m) => m[1].trim()));
+  const all = blocks.filter((b) => b.enabled && !b.dynamic).flatMap((b) => [...b.content.matchAll(CHECK_RE)]);
+  return [...all.filter((m) => m[1]), ...all.filter((m) => !m[1])].map((m) => m[2].trim());
 }
 
 /** Свой план: {{checks}} → шаги включённых блоков, номера проставляются заново. */
