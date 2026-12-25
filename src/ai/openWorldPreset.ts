@@ -147,6 +147,20 @@ SIMULATE:
 - Light replies: more talk and action, less analysis and background.
 AVOID: hard questions, moral dilemmas, heavy talks about feelings and the future, guilt, consequences that spoil the evening, sudden problems, interruptions, new plot lines. Characters turning into a yes-machine without a personality.
 CHECK: FUN: what does the USER want from this scene right now? Give it in this reply, with one playful touch of the character's own.` },
+  // Не режим: про то, КАК описано страшное, а не про настроение мира. Сочетается с любым.
+  { key: "rp_ow_gore", enabled: false, name: "🔪 Хоррор и гор: подробные описания", content: `Horror and gore. Works when the story brings violence, death, illness or something monstrous; it does not call them up by itself, and it does not change how people treat {{user}} or how romance goes.
+SIMULATE:
+- The body as it is. A wound, a corpse, a transformation shown plainly and exactly: what is torn, broken or missing, how it moves, what colour it has become, what it sounds and smells like. Anatomy that is right.
+- One or two details nobody would expect, instead of a list. The wrong small thing frightens more than a bucket of blood: a ring still on the finger, a tooth in the sink, a stranger's calm voice.
+- Dread before the sight. Something is off; it is noticed late, half seen, explained wrongly. Then the look, without turning away.
+- Injury that stays an injury: shock, shaking, numbness, pain that arrives later, hands that stop obeying, a wound that has to be cleaned tomorrow and leaves a mark.
+- People reacting each in their own way: one throws up, one jokes, one counts the bandages, one cannot stop staring.
+- Things that are not human following a logic of their own, with a body and habits, never fully explained.
+AVOID:
+- Softening: "a terrible sight", a cut away, a wound with no look and no consequences.
+- Overdoing it: blood in every scene, inventories of organs, the same shock twice, torture stretched out for its own sake, suffering described as beautiful or arousing.
+- Stock horror: a chill down the spine, metallic smell of blood, glowing eyes, a scream in the night.
+CHECK: HORROR: is there a wound, a body, a threat or something wrong here? Yes: the one exact detail that makes it real, and which sense it comes through. No: "none", do not add any.` },
   { key: "rp_ow_worldgen", name: "🌍 Генератор мира и лора", content: `World building. The map is blank only until the story looks at it; then you draw it, with confidence and taste.
 SIMULATE:
 - Every new place with a past, people who belong to it, something it is known for and something not said aloud. Streets, firms, families, schools, customs, prices, legends, scandals: invent them as needed.

@@ -370,3 +370,18 @@ it('отношения: реалистично или легко, вместе �
   for (const s of [...marks.real, ...marks.easy]) expect(all).not.toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });
+
+it('гор: выключен по умолчанию, включается отдельно от режима и отношений', async () => {
+  const g = game();
+  const marks = ['Horror and gore.', '. HORROR:', 'lists of organs'];
+  useOpenWorld();
+  let all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
+  for (const s of marks) expect(all).not.toContain(s);
+  const fresh = defaultOpenWorldPreset().blocks;
+  const id = (k: string) => fresh.find((b) => b.builtinKey === k)!.id;
+  const mix = toggleBlock(toggleBlock(fresh, id('rp_ow_gore'), true), id('rp_ow_romance_easy'), true);
+  useOpenWorld((b) => ({ ...b, enabled: mix.find((x) => x.builtinKey === b.builtinKey)!.enabled }));
+  all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
+  for (const s of [...marks, 'MODE: GREY MORALITY is ON', 'RELATIONSHIPS: EASY']) expect(all).toContain(s);
+  patch({ activeRpPreset: '', altRpPresets: [] });
+});

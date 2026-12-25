@@ -824,6 +824,10 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
     text: "The story runs through the player's character: something here concerns them personally, through someone with a reason. AVOID: leaving them an onlooker; admiration or giving in without a cause.",
   },
   {
+    keys: ['rp_ow_gore'],
+    text: 'Where there is violence, a body or something monstrous: show it plainly, one or two exact unexpected details, with consequences. AVOID: cutting away, lists of organs, gore where the scene has none.',
+  },
+  {
     keys: ['rp_ow_npc'],
     text: 'SIMULATE: every new person with a want, a piece of past and a name no AI would pick first.',
   },
