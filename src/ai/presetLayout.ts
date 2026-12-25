@@ -111,13 +111,17 @@ export function modeName(b: PromptBlock): string | undefined {
   return MODE_HEAD.exec(b.content)?.[1].replace(/\s*[—–-]\s*ON\b.*$/i, '').replace(/[.\s]+$/, '');
 }
 
-/** Включить один режим и погасить остальные; null — играть без режима. */
-export function setMode(blocks: PromptBlock[], id: string | null): PromptBlock[] {
-  return blocks.map((b) => (modeName(b) !== undefined && b.enabled !== (b.id === id) ? { ...b, enabled: b.id === id } : b));
+/** Темп отношений: такая же пара «или — или», от режима не зависит. Первая строка «RELATIONSHIPS: ИМЯ». */
+export const paceName = (b: PromptBlock): string | undefined => /^\s*RELATIONSHIPS:\s*([^\n—–]+)/i.exec(b.content)?.[1].trim();
+
+/** Включить один блок группы (режимы или темп) и погасить остальные; null — выключить все. */
+export function setMode(blocks: PromptBlock[], id: string | null, group = modeName): PromptBlock[] {
+  return blocks.map((b) => (group(b) !== undefined && b.enabled !== (b.id === id) ? { ...b, enabled: b.id === id } : b));
 }
 
 export function toggleBlock(blocks: PromptBlock[], id: string, enabled: boolean): PromptBlock[] {
   const me = blocks.find((b) => b.id === id);
-  if (enabled && me && modeName(me) !== undefined) return setMode(blocks, id);
+  const group = me && [modeName, paceName].find((g) => g(me) !== undefined);
+  if (enabled && group) return setMode(blocks, id, group);
   return blocks.map((b) => (b.id === id ? { ...b, enabled } : b));
 }

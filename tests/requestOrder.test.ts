@@ -226,14 +226,14 @@ it('план из пресета уходит в тегах даже думаю�
   useOpenWorld();
   let req = await buildRequest(g.project, g.state, 'х');
   expect(req.prefill).toBe('<thinking>\n');
-  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*DESIRE:[\s\S]*18\. CONFLICT:/);
+  expect(endOf(req)).toMatch(/3\. ECHO:[\s\S]*KNOWLEDGE:[\s\S]*CLOSENESS:[\s\S]*DESIRE:[\s\S]*19\. CONFLICT:/);
   expect(endOf(req)).not.toMatch(/\{\{/);
   expect(req.system).not.toContain('CHECK:');
   expect(req.system).not.toContain('KNOWLEDGE: each fact');
   useOpenWorld((b) => (b.builtinKey === 'rp_ow_romance' ? { ...b, enabled: false } : b));
   req = await buildRequest(g.project, g.state, 'х');
   expect(endOf(req)).not.toContain('CLOSENESS');
-  expect(endOf(req)).toContain('17. CONFLICT:');
+  expect(endOf(req)).toContain('18. CONFLICT:');
   // Выключенный блок плана важнее общей настройки.
   patch({ guidedThinking: true });
   useOpenWorld((b) => (b.builtinKey === 'rp_thinking_plan' ? { ...b, enabled: false } : b));
@@ -340,5 +340,33 @@ it('режим симуляции один: свой блок с заголов�
   expect(endOf(await buildRequest(g.project, g.state, 'х'))).toContain('SIMULATION MODE: NOIR is ON');
   useOpenWorld((b) => (b.builtinKey === 'rp_ow_grey' ? { ...b, enabled: false } : b));
   expect(endOf(await buildRequest(g.project, g.state, 'х'))).not.toContain('is ON');
+  patch({ activeRpPreset: '', altRpPresets: [] });
+});
+
+it('отношения: реалистично или легко, вместе не бывают, без обоих правил о темпе нет; режим не трогают', async () => {
+  const g = game();
+  const fresh = defaultOpenWorldPreset().blocks;
+  const id = (k: string) => fresh.find((b) => b.builtinKey === k)!.id;
+  const on = (bs: typeof fresh) => ['rp_ow_romance', 'rp_ow_romance_easy', 'rp_ow_grey'].map((k) => bs.find((b) => b.builtinKey === k)!.enabled);
+  const text = async (bs: typeof fresh) => {
+    useOpenWorld((b) => ({ ...b, enabled: bs.find((x) => x.builtinKey === b.builtinKey)!.enabled }));
+    return JSON.stringify(await buildRequest(g.project, g.state, 'х'));
+  };
+  expect(on(fresh)).toEqual([true, false, true]);
+  const easy = toggleBlock(fresh, id('rp_ow_romance_easy'), true);
+  expect(on(easy)).toEqual([false, true, true]);
+  const none = toggleBlock(easy, id('rp_ow_romance_easy'), false);
+  expect(on(none)).toEqual([false, false, true]);
+  expect(on(toggleBlock(easy, id('rp_ow_chill'), true))).toEqual([false, true, false]);
+  const marks = { real: ['RELATIONSHIPS: REALISTIC', '. CLOSENESS:', 'never frozen'], easy: ['RELATIONSHIPS: EASY', '. SPARK:', 'coldness as a test, worship'] };
+  let all = await text(fresh);
+  for (const s of marks.real) expect(all).toContain(s);
+  for (const s of marks.easy) expect(all).not.toContain(s);
+  expect(all).toContain('. LEAD:');
+  all = await text(easy);
+  for (const s of marks.easy) expect(all).toContain(s);
+  for (const s of marks.real) expect(all).not.toContain(s);
+  all = await text(none);
+  for (const s of [...marks.real, ...marks.easy]) expect(all).not.toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });

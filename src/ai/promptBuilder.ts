@@ -812,7 +812,16 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
   },
   {
     keys: ['rp_ow_romance'],
-    text: 'Feelings need a concrete reason from the story and this character. AVOID: «ты не такая, как все», «только ты меня поняла» and the like.',
+    text: 'Closeness: slow but never frozen. Each shared scene leaves a trace and the next one starts from it. Feelings need a concrete reason from the story and this character. AVOID: «ты не такая, как все», «только ты меня поняла» and the like.',
+  },
+  {
+    keys: ['rp_ow_romance_easy'],
+    text: 'Closeness comes easily: a suitable adult is interested, shows it and acts, in their own manner. AVOID: coldness as a test, worship, praise in every line.',
+  },
+  {
+    // Правила «у каждого своя жизнь» вместе дают равнодушный мир: сюжет идёт мимо героя.
+    keys: ['rp_ow_lead'],
+    text: "The story runs through the player's character: something here concerns them personally, through someone with a reason. AVOID: leaving them an onlooker; admiration or giving in without a cause.",
   },
   {
     keys: ['rp_ow_npc'],

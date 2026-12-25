@@ -8,7 +8,7 @@ import type { PresetSettings } from '../../ai/presetSettings';
 import type { PromptBlock, PromptPreset } from '../../ai/promptPreset';
 import type { EngineDirective } from '../../ai/requestTrace';
 import { useRequestTrace } from '../../ai/requestTrace';
-import { DYN_LABEL, isPlanBlock, missingDynamics, planBlockOf, moveInFlow, placeBlocks, modeName, setMode, toggleBlock } from '../../ai/presetLayout';
+import { DYN_LABEL, isPlanBlock, missingDynamics, planBlockOf, moveInFlow, placeBlocks, modeName, paceName, setMode, toggleBlock } from '../../ai/presetLayout';
 import { cachePromptOn } from '../../ai/connection';
 import { prefillRoute } from '../../ai/providers';
 import { blockChecks } from '../../ai/thinkingPlan';
@@ -140,7 +140,10 @@ export function PresetOrder({
     patch({ engineOff: next.size ? [...next] : undefined });
   };
   const planBlock = planBlockOf(blocks);
-  const modes = blocks.filter((b) => modeName(b) !== undefined);
+  const switches = [
+    { cls: 'nf-sim-mode', title: 'Режим симуляции', none: 'Без режима', group: modeName, hint: 'Задаёт настроение всей игры, действует со следующего хода. Остальные правила работают в любом режиме. Свой режим: блок, который начинается со строки «SIMULATION MODE: НАЗВАНИЕ».' },
+    { cls: 'nf-rel-pace', title: 'Отношения', none: 'По ситуации', group: paceName, hint: 'Как быстро люди сближаются с вашим героем. Работает с любым режимом, только «Чилл» задаёт свой темп. «По ситуации»: правила о темпе нет, решают характеры и момент.' },
+  ].map((x) => ({ ...x, list: blocks.filter((b) => x.group(b) !== undefined) }));
   const planOn = planBlock ? planBlock.enabled && !!planBlock.content.trim() : !!cfg.guidedThinking && !alien;
   const patchBlock = (id: string, p: Partial<PromptBlock>) => onBlocks(blocks.map((b) => (b.id === id ? { ...b, ...p } : b)));
   const dropOn = (toId: string) => {
@@ -315,22 +318,22 @@ export function PresetOrder({
           Что уходит модели
         </button>
       </div>
-      {modes.length > 0 && (
-        <div className="mb-4 nf-sim-mode" role="radiogroup" aria-label="Режим симуляции">
-          <p className="font-medium text-sm mb-1.5">Режим симуляции</p>
+      {switches.map((x) => x.list.length > 0 && (
+        <div key={x.cls} className={`mb-4 ${x.cls}`} role="radiogroup" aria-label={x.title}>
+          <p className="font-medium text-sm mb-1.5">{x.title}</p>
           <div className="flex flex-wrap gap-1.5">
-            {[null, ...modes].map((m) => {
-              const on = m ? m.enabled : !modes.some((x) => x.enabled);
+            {[null, ...x.list].map((m) => {
+              const on = m ? m.enabled : !x.list.some((b) => b.enabled);
               return (
-                <button key={m?.id ?? 'none'} role="radio" aria-checked={on} className={`rounded-full border px-3 py-1.5 text-xs ${on ? 'border-accent bg-accent/25 text-white' : 'border-white/15 text-gray-300 hover:bg-white/10'}`} onClick={() => onBlocks(setMode(blocks, m?.id ?? null))}>
-                  {m ? m.name.replace(/^🎛\s*(Режим:\s*)?/u, '') : 'Без режима'}
+                <button key={m?.id ?? 'none'} role="radio" aria-checked={on} className={`rounded-full border px-3 py-1.5 text-xs ${on ? 'border-accent bg-accent/25 text-white' : 'border-white/15 text-gray-300 hover:bg-white/10'}`} onClick={() => onBlocks(setMode(blocks, m?.id ?? null, x.group))}>
+                  {m ? m.name.replace(/^🎛\s*(Режим:\s*)?|Отношения:\s*/gu, '') : x.none}
                 </button>
               );
             })}
           </div>
-          <p className="text-xs text-gray-400 mt-1.5">Задаёт настроение всей игры, действует со следующего хода. Остальные правила работают в любом режиме. Свой режим: блок, который начинается со строки «SIMULATION MODE: НАЗВАНИЕ».</p>
+          <p className="text-xs text-gray-400 mt-1.5">{x.hint}</p>
         </div>
-      )}
+      ))}
       <p className="text-xs text-gray-400 mb-4">Модель читает этот список сверху вниз. Чем ниже блок, тем он ближе к её ответу и тем сильнее действует. Нажмите на название, чтобы открыть текст.</p>
 
       <Zone id="system" title="1. Системная часть" hint="правила, мир, память: начало запроса">
