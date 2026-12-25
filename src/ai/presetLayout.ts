@@ -114,6 +114,10 @@ export function modeName(b: PromptBlock): string | undefined {
 /** Темп отношений: такая же пара «или — или», от режима не зависит. Первая строка «RELATIONSHIPS: ИМЯ». */
 export const paceName = (b: PromptBlock): string | undefined => /^\s*RELATIONSHIPS:\s*([^\n—–]+)/i.exec(b.content)?.[1].trim();
 
+/** Режимы, у которых темп сближения свой: блок «Отношения» при них спорил бы с режимом. */
+const OWN_PACE = ['rp_ow_chill', 'rp_ow_smut'];
+export const modeSetsPace = (blocks: PromptBlock[]) => blocks.some((b) => b.enabled && OWN_PACE.includes(b.builtinKey ?? '') && modeName(b) !== undefined);
+
 /** Включить один блок группы (режимы или темп) и погасить остальные; null — выключить все. */
 export function setMode(blocks: PromptBlock[], id: string | null, group = modeName): PromptBlock[] {
   return blocks.map((b) => (group(b) !== undefined && b.enabled !== (b.id === id) ? { ...b, enabled: b.id === id } : b));

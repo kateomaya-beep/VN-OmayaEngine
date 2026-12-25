@@ -385,3 +385,18 @@ it('графичные описания: выключены по умолчан�
   for (const s of [...marks, 'MODE: GREY MORALITY is ON', 'RELATIONSHIPS: EASY']) expect(all).toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });
+
+it('«Смут» и «Чилл» ведут темп сами: правил о медленном сближении в запросе нет', async () => {
+  const g = game();
+  const fresh = defaultOpenWorldPreset().blocks;
+  for (const [key, mark] of [['rp_ow_smut', '. HEAT:'], ['rp_ow_chill', '. FUN:']]) {
+    const bs = toggleBlock(fresh, fresh.find((b) => b.builtinKey === key)!.id, true);
+    const by = (k: string) => bs.find((b) => b.builtinKey === k)!.enabled;
+    expect([by(key), by('rp_ow_grey'), by('rp_ow_romance')]).toEqual([true, false, true]);
+    useOpenWorld((b) => ({ ...b, enabled: by(b.builtinKey) }));
+    const all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
+    expect(all).toContain(mark);
+    for (const s of ['. EDGE:', '. CLOSENESS:', 'RELATIONSHIPS: REALISTIC', 'never frozen']) expect(all).not.toContain(s);
+  }
+  patch({ activeRpPreset: '', altRpPresets: [] });
+});

@@ -28,7 +28,7 @@ import { activeTokenizer, prefetchTokens } from './tokenCount';
 import { effectiveContextBudget, gatewayFix } from './gatewayLimit';
 import { turnMaxTokens } from './turnLimits';
 import { cachePromptOn, getConnection } from './connection';
-import { DYN_LABEL, isLiveDynamic, missingDynamics, modeName, placeBlocks, planBlockOf, requiredDynamics } from './presetLayout';
+import { DYN_LABEL, isLiveDynamic, missingDynamics, modeName, modeSetsPace, paceName, placeBlocks, planBlockOf, requiredDynamics } from './presetLayout';
 
 // Служебные токены роли вокруг каждого сообщения (Gemini, OpenAI — около 4).
 const MSG_OVERHEAD = 4;
@@ -807,6 +807,10 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
     text: 'SIMULATE: believable steps between two whole people, shared plans, dates and habits, friction and warmth. AVOID: love at once, a perfect partner, drama for stakes.',
   },
   {
+    keys: ['rp_ow_smut'],
+    text: 'SIMULATE: steamy romance as the heart of the story, easy to win, with people who act first and simple morals. AVOID: moral lessons, heavy drama, coldness as a test, worship.',
+  },
+  {
     keys: ['rp_ow_chill'],
     text: 'SIMULATE: what the player came for, right now, easy and playful, at their pace. AVOID: obstacles, heavy talks, new problems.',
   },
@@ -1297,7 +1301,8 @@ export async function buildRequest(
   const chosen = presetForMode(ps, mode);
   // «Эстафета» велит ставить <handover/>. Без сменщика на том конце передавать некому, и
   // ход оборвался бы на метке, — тогда блока (и его проверки в плане) для модели нет.
-  const preset = opts?.mayHandOver ? chosen : { ...chosen, blocks: chosen.blocks.filter((b) => b.builtinKey !== 'rp_ow_relay') };
+  const ownPace = modeSetsPace(chosen.blocks);
+  const preset = { ...chosen, blocks: chosen.blocks.filter((b) => (opts?.mayHandOver || b.builtinKey !== 'rp_ow_relay') && !(ownPace && paceName(b) !== undefined)) };
   // Чужой пресет (импорт из Таверны): свои правила письма у него есть, наши
   // директивы стиля и стоп-слова с ними бы спорили. В РП — ещё длина хода и
   // формат «только проза»; в новелле они часть JSON-контракта и остаются.

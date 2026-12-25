@@ -142,7 +142,7 @@ export function PresetOrder({
   const planBlock = planBlockOf(blocks);
   const switches = [
     { cls: 'nf-sim-mode', title: 'Режим симуляции', none: 'Без режима', group: modeName, hint: 'Задаёт настроение всей игры, действует со следующего хода. Остальные правила работают в любом режиме. Свой режим: блок, который начинается со строки «SIMULATION MODE: НАЗВАНИЕ».' },
-    { cls: 'nf-rel-pace', title: 'Отношения', none: 'По ситуации', group: paceName, hint: 'Как быстро люди сближаются с вашим героем. Работает с любым режимом, только «Чилл» задаёт свой темп. «По ситуации»: правила о темпе нет, решают характеры и момент.' },
+    { cls: 'nf-rel-pace', title: 'Отношения', none: 'По ситуации', group: paceName, hint: 'Как быстро люди сближаются с вашим героем. Режимы «Смут» и «Чилл» задают свой темп, при них этот выбор не действует. «По ситуации»: правила о темпе нет, решают характеры и момент.' },
   ].map((x) => ({ ...x, list: blocks.filter((b) => x.group(b) !== undefined) }));
   const planOn = planBlock ? planBlock.enabled && !!planBlock.content.trim() : !!cfg.guidedThinking && !alien;
   const patchBlock = (id: string, p: Partial<PromptBlock>) => onBlocks(blocks.map((b) => (b.id === id ? { ...b, ...p } : b)));
