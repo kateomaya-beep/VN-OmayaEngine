@@ -100,32 +100,63 @@ export function missingDynamics(blocks: PromptBlock[], mode: 'rp' | 'vn'): Dynam
   return requiredDynamics(mode).filter((k) => !blocks.some((b) => b.dynamic === k));
 }
 
-// ── Режимы симуляции ──
-// Режим задаёт настроение всей игры, поэтому включён бывает только один: два велели бы
-// модели противоположное. Узнаём его по первой строке «SIMULATION MODE: ИМЯ», так что
-// свой режим автор добавляет обычным блоком.
-const MODE_HEAD = /^\s*SIMULATION MODE:\s*([^\n]+)/i;
+// ── Тон, жанры, отношения ──
+// Тон мира решает, какие люди и чем кончается, поэтому он один. Жанр решает, что
+// происходит: один главный и, если нужно, второй; с тремя модель мечется. Узнаём блоки по
+// первой строке, так что свой тон или жанр автор добавляет обычным блоком.
+// «SIMULATION MODE» — прежний заголовок, когда режим был один на всё.
+const OLD_MODE = /^\s*SIMULATION MODE:\s*([^\n]+)/i;
+const OLD_GENRES = ['rp_ow_light', 'rp_ow_smut'];
+const clean = (s?: string) => s?.replace(/\s*[—–-]\s*ON\b.*$/i, '').replace(/[.\s]+$/, '');
+const isOldGenre = (b: PromptBlock) => OLD_GENRES.includes(b.builtinKey ?? '');
 
-/** Имя режима для модели («GREY MORALITY») или undefined, если блок не режим. */
-export function modeName(b: PromptBlock): string | undefined {
-  return MODE_HEAD.exec(b.content)?.[1].replace(/\s*[—–-]\s*ON\b.*$/i, '').replace(/[.\s]+$/, '');
-}
+/** Имя тона для модели («CRUEL WORLD») или undefined, если блок не тон. */
+export const toneName = (b: PromptBlock): string | undefined =>
+  clean(/^\s*WORLD TONE:\s*([^\n]+)/i.exec(b.content)?.[1] ?? (isOldGenre(b) ? undefined : OLD_MODE.exec(b.content)?.[1]));
 
-/** Темп отношений: такая же пара «или — или», от режима не зависит. Первая строка «RELATIONSHIPS: ИМЯ». */
+/** Имя жанра. «— ON» обязательно: с «Genre: …» начинаются и чужие блоки. */
+export const genreName = (b: PromptBlock): string | undefined =>
+  clean(/^\s*GENRE:\s*([^\n]+?\s*[—–-]\s*ON\b)/i.exec(b.content)?.[1] ?? (isOldGenre(b) ? OLD_MODE.exec(b.content)?.[1] : undefined));
+
+/** Темп отношений: первая строка «RELATIONSHIPS: ИМЯ». */
 export const paceName = (b: PromptBlock): string | undefined => /^\s*RELATIONSHIPS:\s*([^\n—–]+)/i.exec(b.content)?.[1].trim();
 
-/** Режимы, у которых темп сближения свой: блок «Отношения» при них спорил бы с режимом. */
-const OWN_PACE = ['rp_ow_chill', 'rp_ow_smut'];
-export const modeSetsPace = (blocks: PromptBlock[]) => blocks.some((b) => b.enabled && OWN_PACE.includes(b.builtinKey ?? '') && modeName(b) !== undefined);
-
-/** Включить один блок группы (режимы или темп) и погасить остальные; null — выключить все. */
-export function setMode(blocks: PromptBlock[], id: string | null, group = modeName): PromptBlock[] {
+/** Включить один блок группы (тон или темп) и погасить остальные; null — выключить все. */
+export function pickOne(blocks: PromptBlock[], id: string | null, group: (b: PromptBlock) => string | undefined): PromptBlock[] {
   return blocks.map((b) => (group(b) !== undefined && b.enabled !== (b.id === id) ? { ...b, enabled: b.id === id } : b));
 }
 
+/** Включённые жанры: главный и второй. Лишние (ручная правка, импорт) не считаются. */
+export function activeGenres(blocks: PromptBlock[]): PromptBlock[] {
+  const on = blocks.filter((b) => b.enabled && genreName(b) !== undefined);
+  const main = on.find((b) => !b.second) ?? on[0];
+  return main ? [main, ...on.filter((b) => b !== main).slice(0, 1)] : [];
+}
+
+function setGenres(blocks: PromptBlock[], ids: string[]): PromptBlock[] {
+  return blocks.map((b) => {
+    if (genreName(b) === undefined) return b;
+    const { second: _s, ...rest } = b;
+    return { ...rest, enabled: ids.includes(b.id), ...(ids[1] === b.id ? { second: true } : {}) };
+  });
+}
+
+/** Первый выбранный жанр главный, следующий — второй; третий встаёт на место второго. */
+export function toggleGenre(blocks: PromptBlock[], id: string | null, enabled?: boolean): PromptBlock[] {
+  const ids = activeGenres(blocks).map((b) => b.id);
+  if (id === null) return setGenres(blocks, []);
+  const has = ids.includes(id);
+  if (enabled ?? !has) return has ? blocks : setGenres(blocks, [...ids.slice(0, 1), id]);
+  return setGenres(blocks, ids.filter((x) => x !== id));
+}
+
+/** Поменять главный и второй жанр местами. */
+export const swapGenres = (blocks: PromptBlock[]) => setGenres(blocks, activeGenres(blocks).map((b) => b.id).reverse());
+
 export function toggleBlock(blocks: PromptBlock[], id: string, enabled: boolean): PromptBlock[] {
   const me = blocks.find((b) => b.id === id);
-  const group = me && [modeName, paceName].find((g) => g(me) !== undefined);
-  if (enabled && group) return setMode(blocks, id, group);
+  if (me && genreName(me) !== undefined) return toggleGenre(blocks, id, enabled);
+  const group = me && [toneName, paceName].find((g) => g(me) !== undefined);
+  if (enabled && group) return pickOne(blocks, id, group);
   return blocks.map((b) => (b.id === id ? { ...b, enabled } : b));
 }

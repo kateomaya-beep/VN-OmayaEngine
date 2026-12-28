@@ -8,7 +8,7 @@ import type { PresetSettings } from '../../ai/presetSettings';
 import type { PromptBlock, PromptPreset } from '../../ai/promptPreset';
 import type { EngineDirective } from '../../ai/requestTrace';
 import { useRequestTrace } from '../../ai/requestTrace';
-import { DYN_LABEL, isPlanBlock, missingDynamics, planBlockOf, moveInFlow, placeBlocks, modeName, paceName, setMode, toggleBlock } from '../../ai/presetLayout';
+import { DYN_LABEL, isPlanBlock, missingDynamics, planBlockOf, moveInFlow, placeBlocks, activeGenres, genreName, paceName, pickOne, swapGenres, toggleBlock, toggleGenre, toneName } from '../../ai/presetLayout';
 import { cachePromptOn } from '../../ai/connection';
 import { prefillRoute } from '../../ai/providers';
 import { blockChecks } from '../../ai/thinkingPlan';
@@ -141,9 +141,16 @@ export function PresetOrder({
   };
   const planBlock = planBlockOf(blocks);
   const switches = [
-    { cls: 'nf-sim-mode', title: 'Режим симуляции', none: 'Без режима', group: modeName, hint: 'Задаёт настроение всей игры, действует со следующего хода. Остальные правила работают в любом режиме. Свой режим: блок, который начинается со строки «SIMULATION MODE: НАЗВАНИЕ».' },
-    { cls: 'nf-rel-pace', title: 'Отношения', none: 'По ситуации', group: paceName, hint: 'Как быстро люди сближаются с вашим героем. Режимы «Смут» и «Чилл» задают свой темп, при них этот выбор не действует. «По ситуации»: правила о темпе нет, решают характеры и момент.' },
-  ].map((x) => ({ ...x, list: blocks.filter((b) => x.group(b) !== undefined) }));
+    { cls: 'nf-tone', title: 'Тон мира', none: 'Без тона', group: toneName, hint: 'Какие люди и чем всё кончается. Всегда один. Свой тон: блок, который начинается со строки «WORLD TONE: НАЗВАНИЕ — ON».' },
+    { cls: 'nf-genres', title: 'Жанры', none: 'Без жанра', group: genreName, hint: 'Что происходит. Первый выбранный главный, следующий добавляется вторым. Сочетаются с любым тоном. Свой жанр: блок со строкой «GENRE: НАЗВАНИЕ — ON» в начале.' },
+    { cls: 'nf-rel-pace', title: 'Отношения', none: 'По ситуации', group: paceName, hint: 'Как быстро растут чувства и доверие к вашему герою, при любом тоне и жанре. В смуте секс чувств не ждёт. «По ситуации»: правила о темпе нет, решают характеры и момент.' },
+  ].map((x) => {
+    const order = ['rp_ow_chill', 'rp_ow_real', 'rp_ow_grey'];
+    const at = (b: PromptBlock) => (order.indexOf(b.builtinKey ?? '') + order.length + 1) % (order.length + 1);
+    const list = blocks.filter((b) => x.group(b) !== undefined);
+    return { ...x, list: x.group === toneName ? [...list].sort((a, b) => at(a) - at(b)) : list };
+  });
+  const genresOn = activeGenres(blocks);
   const planOn = planBlock ? planBlock.enabled && !!planBlock.content.trim() : !!cfg.guidedThinking && !alien;
   const patchBlock = (id: string, p: Partial<PromptBlock>) => onBlocks(blocks.map((b) => (b.id === id ? { ...b, ...p } : b)));
   const dropOn = (toId: string) => {
@@ -185,7 +192,8 @@ export function PresetOrder({
           tag={
             <>
               {b.dynamic && !history && <span className="text-[11px] text-gray-500">заполняет движок</span>}
-              {modeName(b) !== undefined && <span className="text-[11px] text-gray-500">режим</span>}
+              {toneName(b) !== undefined && <span className="text-[11px] text-gray-500">тон</span>}
+              {genreName(b) !== undefined && <span className="text-[11px] text-gray-500">{genresOn[1]?.id === b.id ? 'второй жанр' : 'жанр'}</span>}
               {place === 'live' && <span className="text-[11px] text-amber-300">перенёс кэш</span>}
               {!history && !plan && <RoleSelect label={b.name} value={b.role || 'system'} onChange={(role) => patchBlock(b.id, { role })} />}
             </>
@@ -318,22 +326,41 @@ export function PresetOrder({
           Что уходит модели
         </button>
       </div>
-      {switches.map((x) => x.list.length > 0 && (
-        <div key={x.cls} className={`mb-4 ${x.cls}`} role="radiogroup" aria-label={x.title}>
-          <p className="font-medium text-sm mb-1.5">{x.title}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {[null, ...x.list].map((m) => {
-              const on = m ? m.enabled : !x.list.some((b) => b.enabled);
-              return (
-                <button key={m?.id ?? 'none'} role="radio" aria-checked={on} className={`rounded-full border px-3 py-1.5 text-xs ${on ? 'border-accent bg-accent/25 text-white' : 'border-white/15 text-gray-300 hover:bg-white/10'}`} onClick={() => onBlocks(setMode(blocks, m?.id ?? null, x.group))}>
-                  {m ? m.name.replace(/^🎛\s*(Режим:\s*)?|Отношения:\s*/gu, '') : x.none}
-                </button>
-              );
-            })}
+      {switches.map((x) => {
+        if (!x.list.length) return null;
+        const many = x.group === genreName;
+        const on = many ? genresOn : x.list.filter((b) => b.enabled);
+        // Тон есть всегда; «без тона» показываем, только если его уже выключили галочкой.
+        const chips = x.group === toneName && on.length ? x.list : [null, ...x.list];
+        return (
+          <div key={x.cls} className={`mb-4 ${x.cls}`} role={many ? 'group' : 'radiogroup'} aria-label={x.title}>
+            <p className="font-medium text-sm mb-1.5">{x.title}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {chips.map((m) => {
+                const active = m ? on.some((b) => b.id === m.id) : !on.length;
+                const place = many && m && on.length > 1 ? on.findIndex((b) => b.id === m.id) : -1;
+                return (
+                  <button
+                    key={m?.id ?? 'none'}
+                    {...(many ? { 'aria-pressed': active } : { role: 'radio', 'aria-checked': active })}
+                    className={`rounded-full border px-3 py-1.5 text-xs ${active ? 'border-accent bg-accent/25 text-white' : 'border-white/15 text-gray-300 hover:bg-white/10'}`}
+                    onClick={() => onBlocks(many ? toggleGenre(blocks, m?.id ?? null) : pickOne(blocks, m?.id ?? null, x.group))}
+                  >
+                    {m ? m.name.replace(/^\S+\s*(Режим|Тон|Жанр):\s*|Отношения:\s*/gu, '') : x.none}
+                    {place >= 0 && <span className="text-gray-300"> · {place ? 'второй' : 'главный'}</span>}
+                  </button>
+                );
+              })}
+            </div>
+            {many && on.length > 1 && (
+              <button className="text-xs text-accent underline mt-1.5 nf-swap-genres" onClick={() => onBlocks(swapGenres(blocks))}>
+                Поменять главный и второй местами
+              </button>
+            )}
+            <p className="text-xs text-gray-400 mt-1.5">{x.hint}</p>
           </div>
-          <p className="text-xs text-gray-400 mt-1.5">{x.hint}</p>
-        </div>
-      ))}
+        );
+      })}
       <p className="text-xs text-gray-400 mb-4">Модель читает этот список сверху вниз. Чем ниже блок, тем он ближе к её ответу и тем сильнее действует. Нажмите на название, чтобы открыть текст.</p>
 
       <Zone id="system" title="1. Системная часть" hint="правила, мир, память: начало запроса">

@@ -66,6 +66,8 @@ export interface PromptBlock {
   // место в списке, а ВНУТРЬ истории — на столько сообщений от конца (0 — после
   // хода игрока, 1 — перед ним). Нет поля — блок стоит на своём месте.
   injectDepth?: number;
+  /** Второй жанр: окрашивает главный (см. presetLayout: toggleGenre). */
+  second?: boolean;
 }
 
 export interface PromptPreset {
@@ -342,6 +344,7 @@ export function parsePresetJson(raw: unknown): PromptPreset | null {
       flagged: !!b.flagged,
       builtinKey: typeof b.builtinKey === 'string' ? b.builtinKey : undefined,
       ...(typeof b.injectDepth === 'number' && b.injectDepth >= 0 ? { injectDepth: Math.floor(b.injectDepth) } : {}),
+      ...(b.second === true ? { second: true } : {}),
     }));
   if (!blocks.length) return null;
   return {

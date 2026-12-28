@@ -5,7 +5,7 @@ import { importOwnPreset } from '../src/ai/presetTransfer';
 import { normalizeAltPresets } from '../src/ai/altPresets';
 import { defaultOpenWorldPreset, isOpenWorldV1, isUntouchedV1, openWorldBlockContent } from '../src/ai/openWorldPreset';
 import { defaultRpPreset } from '../src/ai/rpPreset';
-import { moveInFlow, placeBlocks, setMode, toggleBlock } from '../src/ai/presetLayout';
+import { moveInFlow, placeBlocks, activeGenres, genreName, swapGenres, toggleGenre, toneName, toggleBlock } from '../src/ai/presetLayout';
 import { usePresetSettings } from '../src/ai/presetSettings';
 import { useModelControl } from '../src/ai/modelControl';
 import { useRequestTrace } from '../src/ai/requestTrace';
@@ -299,55 +299,11 @@ it('выдумка управляется галочками: выключены
   patch({ activeRpPreset: '', altRpPresets: [] });
 });
 
-it('серая мораль: правило, шаг плана и напоминание живут и гаснут вместе с галочкой', async () => {
-  const g = game();
-  const marks = ['MODE: GREY MORALITY — ON', '. EDGE:', 'villains stay dangerous'];
-  useOpenWorld((b) => b);
-  const on = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
-  for (const s of marks) expect(on).toContain(s);
-  useOpenWorld((b) => (b.builtinKey === 'rp_ow_grey' ? { ...b, enabled: false } : b));
-  const off = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
-  for (const s of marks) expect(off).not.toContain(s);
-  patch({ activeRpPreset: '', altRpPresets: [] });
-});
-
-it('режим романтики выключен по умолчанию и меняется местами с серой моралью', async () => {
-  const g = game();
-  const fresh = defaultOpenWorldPreset().blocks;
-  const by = (bs: typeof fresh, k: string) => bs.find((b) => b.builtinKey === k)!;
-  expect(by(fresh, 'rp_ow_light').enabled).toBe(false);
-  const light = toggleBlock(fresh, by(fresh, 'rp_ow_light').id, true);
-  expect([by(light, 'rp_ow_light').enabled, by(light, 'rp_ow_grey').enabled]).toEqual([true, false]);
-  const none = toggleBlock(light, by(light, 'rp_ow_light').id, false);
-  expect([by(none, 'rp_ow_light').enabled, by(none, 'rp_ow_grey').enabled]).toEqual([false, false]);
-  useOpenWorld((b) => ({ ...b, enabled: by(light, b.builtinKey!).enabled }));
-  const req = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
-  for (const s of ['MODE: REALISTIC ROMANCE is ON', '. US:', 'believable steps between two']) expect(req).toContain(s);
-  for (const s of ['MODE: GREY MORALITY — ON', '. EDGE:', 'villains stay dangerous']) expect(req).not.toContain(s);
-  patch({ activeRpPreset: '', altRpPresets: [] });
-});
-
-it('режим симуляции один: свой блок с заголовком SIMULATION MODE тоже в переключателе', async () => {
-  const g = game();
-  const fresh = defaultOpenWorldPreset().blocks;
-  const own = { id: 'own', name: 'Нуар', enabled: false, content: 'SIMULATION MODE: NOIR\nSIMULATE: дождь.' };
-  const on = (bs: typeof fresh) => bs.filter((b) => b.enabled && /^SIMULATION MODE:/.test(b.content)).map((b) => b.builtinKey ?? b.id);
-  const all = [...fresh, own];
-  expect(on(all)).toEqual(['rp_ow_grey']);
-  expect(on(toggleBlock(all, 'own', true))).toEqual(['own']);
-  expect(on(setMode(all, null))).toEqual([]);
-  useOpenWorld((b) => (b.builtinKey === 'rp_ow_grey' ? { ...b, content: own.content } : b));
-  expect(endOf(await buildRequest(g.project, g.state, 'х'))).toContain('SIMULATION MODE: NOIR is ON');
-  useOpenWorld((b) => (b.builtinKey === 'rp_ow_grey' ? { ...b, enabled: false } : b));
-  expect(endOf(await buildRequest(g.project, g.state, 'х'))).not.toContain('is ON');
-  patch({ activeRpPreset: '', altRpPresets: [] });
-});
-
 it('отношения: реалистично или легко, вместе не бывают, без обоих правил о темпе нет; режим не трогают', async () => {
   const g = game();
   const fresh = defaultOpenWorldPreset().blocks;
   const id = (k: string) => fresh.find((b) => b.builtinKey === k)!.id;
-  const on = (bs: typeof fresh) => ['rp_ow_romance', 'rp_ow_romance_easy', 'rp_ow_grey'].map((k) => bs.find((b) => b.builtinKey === k)!.enabled);
+  const on = (bs: typeof fresh) => ['rp_ow_romance', 'rp_ow_romance_easy', 'rp_ow_real'].map((k) => bs.find((b) => b.builtinKey === k)!.enabled);
   const text = async (bs: typeof fresh) => {
     useOpenWorld((b) => ({ ...b, enabled: bs.find((x) => x.builtinKey === b.builtinKey)!.enabled }));
     return JSON.stringify(await buildRequest(g.project, g.state, 'х'));
@@ -382,22 +338,7 @@ it('графичные описания: выключены по умолчан�
   const mix = toggleBlock(toggleBlock(fresh, id('rp_ow_gore'), true), id('rp_ow_romance_easy'), true);
   useOpenWorld((b) => ({ ...b, enabled: mix.find((x) => x.builtinKey === b.builtinKey)!.enabled }));
   all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
-  for (const s of [...marks, 'MODE: GREY MORALITY is ON', 'RELATIONSHIPS: EASY']) expect(all).toContain(s);
-  patch({ activeRpPreset: '', altRpPresets: [] });
-});
-
-it('«Смут» и «Чилл» ведут темп сами: правил о медленном сближении в запросе нет', async () => {
-  const g = game();
-  const fresh = defaultOpenWorldPreset().blocks;
-  for (const [key, mark] of [['rp_ow_smut', '. HEAT:'], ['rp_ow_chill', '. FUN:']]) {
-    const bs = toggleBlock(fresh, fresh.find((b) => b.builtinKey === key)!.id, true);
-    const by = (k: string) => bs.find((b) => b.builtinKey === k)!.enabled;
-    expect([by(key), by('rp_ow_grey'), by('rp_ow_romance')]).toEqual([true, false, true]);
-    useOpenWorld((b) => ({ ...b, enabled: by(b.builtinKey) }));
-    const all = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
-    expect(all).toContain(mark);
-    for (const s of ['. EDGE:', '. CLOSENESS:', 'RELATIONSHIPS: REALISTIC', 'never frozen']) expect(all).not.toContain(s);
-  }
+  for (const s of [...marks, 'WORLD TONE: REALISM', 'RELATIONSHIPS: EASY']) expect(all).toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
 });
 
@@ -418,4 +359,84 @@ it('знания: слепые зоны проверяются до реплик
   const off = JSON.stringify(await buildRequest(g.project, g.state, 'х'));
   for (const s of ['BLIND SPOTS', 'Knowledge, above all']) expect(off).not.toContain(s);
   patch({ activeRpPreset: '', altRpPresets: [] });
+});
+
+const keyed = (bs: any[], k: string) => bs.find((b) => b.builtinKey === k)!;
+const flip = (bs: any[], k: string, on = true) => toggleBlock(bs, keyed(bs, k).id, on);
+const sentWith = async (bs: any[]) => {
+  const g = game();
+  patch({ altRpPresets: normalizeAltPresets([{ id: 'ow', name: 'OW', source: 'omaya', mode: 'rp', preset: { id: 'p', name: 'OW', blocks: bs } }]), activeRpPreset: 'ow' });
+  const req = await buildRequest(g.project, g.state, 'х');
+  patch({ activeRpPreset: '', altRpPresets: [] });
+  return { end: endOf(req), all: JSON.stringify(req) };
+};
+const active = (bs: any[]) => ({ tone: bs.filter((b) => b.enabled && toneName(b)).map((b) => b.builtinKey ?? b.id), genres: activeGenres(bs).map((b) => b.builtinKey ?? b.id) });
+
+it('тон один, жанров до двух, и всё это уходит вместе', async () => {
+  let bs: any[] = defaultOpenWorldPreset().blocks;
+  expect(active(bs)).toEqual({ tone: ['rp_ow_real'], genres: [] });
+  bs = flip(flip(flip(bs, 'rp_ow_grey'), 'rp_ow_g_comedy'), 'rp_ow_smut');
+  expect(active(bs)).toEqual({ tone: ['rp_ow_grey'], genres: ['rp_ow_g_comedy', 'rp_ow_smut'] });
+  let r = await sentWith(bs);
+  expect(r.end).toContain('ON now: WORLD TONE: CRUEL WORLD; GENRE: COMEDY (main), SMUT (second)');
+  for (const s of ['. EDGE:', '. FUNNY:', '. HEAT:', '. CLOSENESS:', 'black humour']) expect(r.all).toContain(s);
+  for (const s of ['. ODDS:', '. EASE:', 'WORLD TONE: REALISM']) expect(r.all).not.toContain(s);
+  bs = swapGenres(bs);
+  expect(active(bs).genres).toEqual(['rp_ow_smut', 'rp_ow_g_comedy']);
+  // Третий встаёт на место второго; выключили главный — второй становится главным.
+  bs = flip(bs, 'rp_ow_g_thriller');
+  expect(active(bs).genres).toEqual(['rp_ow_smut', 'rp_ow_g_thriller']);
+  bs = flip(bs, 'rp_ow_smut', false);
+  expect((await sentWith(bs)).end).toContain('GENRE: THRILLER.');
+  expect(active(toggleGenre(bs, null)).genres).toEqual([]);
+  // Лишний жанр, включённый в файле руками, модели не уходит.
+  const three = bs.map((b) => (['rp_ow_g_comedy', 'rp_ow_g_drama', 'rp_ow_g_horror'].includes(b.builtinKey) ? { ...b, enabled: true, second: undefined } : b));
+  r = await sentWith(three);
+  expect(new Set(r.all.match(/GENRE: [A-Z ]+ — ON/g))).toEqual(new Set(['GENRE: DRAMA — ON', 'GENRE: COMEDY — ON']));
+});
+
+it('в каждом жанре сказано, каким он бывает при каждом тоне; свой тон и жанр узнаются', async () => {
+  const genres = defaultOpenWorldPreset().blocks.filter((b) => genreName(b));
+  expect(genres).toHaveLength(11);
+  for (const b of genres) expect(b.content).toMatch(/- Tone: CHILL [\s\S]*REALISM[\s\S]*CRUEL WORLD[\s\S]*\nCHECK: /);
+  const own = [
+    { id: 'noir', name: 'Нуар', enabled: false, content: 'SIMULATION MODE: NOIR\nSIMULATE: дождь.' },
+    { id: 'heist', name: 'Ограбление', enabled: false, content: 'GENRE: HEIST — ON.\nSIMULATE: план.' },
+    { id: 'alien', name: 'Чужой', enabled: true, content: 'Genre: fantasy' },
+  ];
+  const bs = toggleBlock(toggleBlock([...defaultOpenWorldPreset().blocks, ...own], 'noir', true), 'heist', true);
+  expect(active(bs)).toEqual({ tone: ['noir'], genres: ['heist'] });
+  expect((await sentWith(bs)).end).toContain('WORLD TONE: NOIR; GENRE: HEIST');
+});
+
+it('старые режимы переходят в тон и жанр один раз, правки текста целы', () => {
+  const load = (blocks: any[]) => normalizeAltPresets([{ id: 'a', name: 'OW', source: 'omaya', mode: 'rp', preset: { id: 'p', name: 'OW', blocks } }])[0].preset.blocks;
+  const before = (mode: string | null, edit = (b: any) => b) =>
+    defaultOpenWorldPreset()
+      .blocks.filter((b) => !b.builtinKey?.startsWith('rp_ow_g_'))
+      .map((b) => (toneName(b) || genreName(b) ? { ...b, enabled: b.builtinKey === mode } : b))
+      .map(edit);
+  const easy = (bs: any[]) => [keyed(bs, 'rp_ow_romance').enabled, keyed(bs, 'rp_ow_romance_easy').enabled];
+  const want: [string | null, string, string[], boolean[]][] = [
+    ['rp_ow_grey', 'rp_ow_grey', [], [true, false]],
+    ['rp_ow_real', 'rp_ow_real', [], [true, false]],
+    ['rp_ow_light', 'rp_ow_real', ['rp_ow_light'], [true, false]],
+    ['rp_ow_smut', 'rp_ow_chill', ['rp_ow_smut'], [false, true]],
+    ['rp_ow_chill', 'rp_ow_chill', [], [false, true]],
+    [null, 'rp_ow_real', [], [true, false]],
+  ];
+  for (const [mode, tone, genres, pace] of want) {
+    const bs = load(before(mode));
+    expect(active(bs)).toEqual({ tone: [tone], genres });
+    expect(easy(bs)).toEqual(pace);
+  }
+  const mine = 'SIMULATION MODE: SMUT — ON.\nмоя правка';
+  let bs = load(before('rp_ow_smut', (b) => (b.builtinKey === 'rp_ow_smut' ? { ...b, content: mine } : b)));
+  expect(keyed(bs, 'rp_ow_smut').content).toBe(mine);
+  expect(active(bs).genres).toEqual(['rp_ow_smut']);
+  // Второй раз переход не случается: выбор автора, в том числе второй жанр, остаётся.
+  bs = flip(flip(flip(bs, 'rp_ow_grey'), 'rp_ow_g_horror'), 'rp_ow_romance');
+  const again = load(JSON.parse(JSON.stringify(swapGenres(bs))));
+  expect(active(again)).toEqual({ tone: ['rp_ow_grey'], genres: ['rp_ow_g_horror', 'rp_ow_smut'] });
+  expect(easy(again)).toEqual([true, false]);
 });

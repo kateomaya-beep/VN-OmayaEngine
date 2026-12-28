@@ -28,7 +28,7 @@ import { activeTokenizer, prefetchTokens } from './tokenCount';
 import { effectiveContextBudget, gatewayFix } from './gatewayLimit';
 import { turnMaxTokens } from './turnLimits';
 import { cachePromptOn, getConnection } from './connection';
-import { DYN_LABEL, isLiveDynamic, missingDynamics, modeName, modeSetsPace, paceName, placeBlocks, planBlockOf, requiredDynamics } from './presetLayout';
+import { DYN_LABEL, isLiveDynamic, activeGenres, genreName, missingDynamics, placeBlocks, planBlockOf, requiredDynamics, toneName } from './presetLayout';
 
 // Служебные токены роли вокруг каждого сообщения (Gemini, OpenAI — около 4).
 const MSG_OVERHEAD = 4;
@@ -789,27 +789,21 @@ const DEPTH_REMINDERS: { keys: string[]; text: string; unless?: string }[] = [
     keys: ['rp_ow_worldgen'],
     text: 'SIMULATE: places and lore of your own invention, the detail that fits and can matter later. AVOID: random details and anything against what is established.',
   },
-  {
-    // К середине партии модель снова добреет: злодеи раскаиваются, все со всеми мирятся.
-    keys: ['rp_ow_grey'],
-    text: 'SIMULATE: people with faults and interests of their own; they refuse, lie, hold grudges; villains stay dangerous. AVOID: softening anyone without a cause, sudden remorse, quick forgiveness.',
-  },
-  {
-    keys: ['rp_ow_real'],
-    text: 'SIMULATE: ordinary odds, mixed people, practical limits, reactions in proportion. AVOID: film coincidences, grand speeches, crises and miracles on cue.',
-  },
-  {
-    keys: ['rp_ow_light'],
-    text: 'SIMULATE: believable steps between two whole people, shared plans, dates and habits, friction and warmth. AVOID: love at once, a perfect partner, drama for stakes.',
-  },
-  {
-    keys: ['rp_ow_smut'],
-    text: 'SIMULATE: steamy romance as the heart of the story, easy to win, with people who act first and simple morals. AVOID: moral lessons, heavy drama, coldness as a test, worship.',
-  },
-  {
-    keys: ['rp_ow_chill'],
-    text: 'SIMULATE: what the player came for, right now, easy and playful, at their pace. AVOID: obstacles, heavy talks, new problems.',
-  },
+  // Тон и жанры. К середине партии модель добреет и забывает жанр: держим их у хода.
+  { keys: ['rp_ow_grey'], text: 'SIMULATE: people with faults and interests of their own; they refuse, lie, use, betray; villains stay dangerous; losses are for good. AVOID: softening anyone without a cause, sudden remorse, quick forgiveness, rescue.' },
+  { keys: ['rp_ow_real'], text: 'SIMULATE: ordinary odds, mixed people who hold back, take offence and lie in measure, good and bad news alike. AVOID: film coincidences, grand speeches, crises and miracles on cue.' },
+  { keys: ['rp_ow_chill'], text: 'SIMULATE: people who mostly mean well, short quarrels, trouble that can be mended. AVOID: cruelty, lasting harm, heavy talks nobody asked for.' },
+  { keys: ['rp_ow_light'], text: 'SIMULATE: the relationship as the main line: steps, shared plans, dates and habits of two whole people. AVOID: a perfect partner.' },
+  { keys: ['rp_ow_smut'], text: 'SIMULATE: sex as the core of the story, often, explicit, played out in full, each scene unlike the last and changing something; the plot may be complex and does not thin it out. AVOID: fading out, endless teasing.' },
+  { keys: ['rp_ow_g_drama'], text: 'SIMULATE: ties that matter, choices that cost, what is left unsaid. AVOID: hysterics, tragedy out of nowhere.' },
+  { keys: ['rp_ow_g_comedy'], text: 'SIMULATE: humour from character and situation, everyone in earnest. AVOID: explaining the joke, everyone witty in one voice.' },
+  { keys: ['rp_ow_g_life'], text: 'SIMULATE: ordinary days, small events, familiar places that change a little. AVOID: a great plot breaking in.' },
+  { keys: ['rp_ow_g_thriller'], text: 'SIMULATE: a truth fixed in advance, clues that can be found, an opponent who acts. AVOID: changing the truth, handing over the solution.' },
+  { keys: ['rp_ow_g_horror'], text: 'SIMULATE: dread first, one threat with fixed rules, shrinking safety. AVOID: explaining it too soon, scares in every reply.' },
+  { keys: ['rp_ow_g_intrigue'], text: 'SIMULATE: sides with aims, moves made through talk, information as money. AVOID: all-seeing masterminds, plots explained aloud.' },
+  { keys: ['rp_ow_g_adventure'], text: 'SIMULATE: an aim, a road, obstacles with several ways through. AVOID: one fight after another.' },
+  { keys: ['rp_ow_g_mystic'], text: 'SIMULATE: one uncanny thing with rules and a price among everyday details. AVOID: magic that solves the plot.' },
+  { keys: ['rp_ow_g_survival'], text: 'SIMULATE: counted supplies, tiredness and weather that force choices. AVOID: supplies appearing when needed.' },
   {
     keys: ['rp_ow_romance'],
     text: 'Closeness: slow but never frozen. Each shared scene leaves a trace and the next one starts from it. Feelings need a concrete reason from the story and this character. AVOID: «ты не такая, как все», «только ты меня поняла» and the like.',
@@ -1303,8 +1297,8 @@ export async function buildRequest(
   const chosen = presetForMode(ps, mode);
   // «Эстафета» велит ставить <handover/>. Без сменщика на том конце передавать некому, и
   // ход оборвался бы на метке, — тогда блока (и его проверки в плане) для модели нет.
-  const ownPace = modeSetsPace(chosen.blocks);
-  const preset = { ...chosen, blocks: chosen.blocks.filter((b) => (opts?.mayHandOver || b.builtinKey !== 'rp_ow_relay') && !(ownPace && paceName(b) !== undefined)) };
+  const genres = activeGenres(chosen.blocks);
+  const preset = { ...chosen, blocks: chosen.blocks.filter((b) => (opts?.mayHandOver || b.builtinKey !== 'rp_ow_relay') && (genreName(b) === undefined || genres.includes(b))) };
   // Чужой пресет (импорт из Таверны): свои правила письма у него есть, наши
   // директивы стиля и стоп-слова с ними бы спорили. В РП — ещё длина хода и
   // формат «только проза»; в новелле они часть JSON-контракта и остаются.
@@ -1890,9 +1884,15 @@ export async function buildRequest(
   // Напоминания по включённым блокам поведения — перед директивами хода, но уже
   // после всей истории: это последнее, что модель читает про то, КАК себя вести.
   const depth = DEPTH_REMINDERS.filter((r) => r.keys.some((k) => enabledBuiltins.has(k)) && !(r.unless && enabledBuiltins.has(r.unless))).map((r) => r.text);
-  // Режим называем по имени у самого хода: переписка в прежнем настроении иначе перевешивает.
-  const simMode = preset.blocks.filter((b) => b.enabled).map(modeName).find(Boolean);
-  if (simMode) depth.unshift(`SIMULATION MODE: ${simMode} is ON. Obey it fully, even if the scenes above had another mood.`);
+  // Тон и жанры называем по имени у самого хода: переписка в прежнем настроении иначе перевешивает.
+  const tone = preset.blocks.filter((b) => b.enabled).map(toneName).find(Boolean);
+  const [main, second] = genres.map(genreName);
+  const switches = [tone && `WORLD TONE: ${tone}`, main && `GENRE: ${main}${second ? ` (main), ${second} (second)` : ''}`].filter(Boolean);
+  if (switches.length)
+    depth.unshift(
+      `ON now: ${switches.join('; ')}. Obey fully, even if the scenes above were different.` +
+        (switches.length > 1 ? ' Both at once: characters and consequences follow the tone, events follow the genre.' : '')
+    );
   if (depth.length) tail.push('Напоминания по включённым блокам', depth.join('\n'), 'reminders');
 
   // Стоп-слова. undefined = список по умолчанию, пустая строка = осознанно
