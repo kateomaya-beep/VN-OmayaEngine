@@ -12,7 +12,7 @@ import { getPresetSettings, presetSlotFor, readPresetSlot, writePresetSlot } fro
 import { normalizeNarrativeMode } from '../../../shared/types';
 import { presetPassThrough, withPresetTail } from '../../../ai/presetPassThrough';
 import { assistantConnection, useAssistantConnection } from '../../../ai/assistantConnection';
-import { usePresetSettings, type UserProfile } from '../../../ai/presetSettings';
+import { ASSISTANT_MAX_TOKENS, usePresetSettings, type UserProfile } from '../../../ai/presetSettings';
 import { pushToast } from '../../../shared/toast';
 import { logEvent } from '../../../shared/logStore';
 import { MessageMenu, type MessageMenuItem } from '../../../shared/MessageMenu';
@@ -199,7 +199,10 @@ export function AssistantChat(props?: {
         system: buildAssistantSystem(project, cfg.assistantPersona, state, cfg.userProfile, cfg.assistantInstructions, stateReadOnly, ctxPreset, pass),
         messages,
         temperature: Math.min(cfg.temperature, 1),
-        maxTokens: 4000,
+        maxTokens: cfg.assistantMaxTokens,
+        // Та же глубина размышления, что выбрана в пресете. Без неё думающая модель
+        // берёт свою, глубокую, и тратит на неё весь потолок.
+        reasoningEffort: cfg.reasoningEffort,
         // Своё подключение ассистента (🔌 → «Ассистент»), если включено; иначе основное.
         connection: assistantConnection() ?? undefined,
         signal: controller.signal,
@@ -301,6 +304,13 @@ export function AssistantChat(props?: {
     await ask(history);
   }
 
+  // Ответа нет (ошибка, «Стоп», перезагрузка): последним осталось сообщение игрока.
+  // Спрашиваем заново по той же переписке, без дубля; правка текста уже в ней.
+  const canRetry = !busy && chat[chat.length - 1]?.role === 'user';
+  function retry() {
+    if (canRetry && editing === null) void ask(chat);
+  }
+
   function deleteMessage(index: number) {
     const msg = chat[index];
     if (!msg) return;
@@ -357,6 +367,9 @@ export function AssistantChat(props?: {
             ];
             if (m.role === 'assistant' && i === chat.length - 1) {
               menuItems.push({ label: 'Перегенерировать', icon: '↻', onClick: () => void regenerate(i) });
+            }
+            if (canRetry && i === chat.length - 1) {
+              menuItems.push({ label: 'Повторить', icon: '↻', onClick: retry });
             }
             menuItems.push({ label: 'Удалить', icon: '✕', onClick: () => deleteMessage(i), danger: true });
             return (
@@ -426,6 +439,15 @@ export function AssistantChat(props?: {
             </div>
             );
           })}
+
+          {canRetry && editing === null && (
+            <div className="flex items-center gap-2 flex-wrap text-xs text-gray-400 nf-asst-retry">
+              <button className="btn-ghost !py-1.5 !px-3 text-xs" onClick={retry}>
+                ↻ Повторить
+              </button>
+              Ответа нет. Сообщение можно сначала поправить: ⋯ → «Редактировать».
+            </div>
+          )}
 
           {busy && (
             <div className="rounded-xl px-3.5 py-2.5 border bg-panel2 border-white/10">
@@ -591,6 +613,8 @@ export function AssistantChat(props?: {
           </span>
         </label>
 
+        <AssistantMaxTokens value={cfg.assistantMaxTokens} onChange={(n) => patchCfg({ assistantMaxTokens: n })} />
+
         <p className="text-[11px] text-gray-500 px-1">
           Модель ассистента:{' '}
           {asstConn.enabled && asstConn.conn.model ? (
@@ -726,6 +750,44 @@ function UserProfileCard() {
           </p>
         </div>
       )}
+    </div>
+  );
+}
+
+// Набираемое держим отдельно и сохраняем при выходе из поля: иначе первая же цифра
+// «меньше минимума» и поле сбрасывается под руками.
+function AssistantMaxTokens({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const commit = () => {
+    const n = Math.round(Number(text));
+    if (text !== null) onChange(text.trim() && Number.isFinite(n) ? Math.max(256, n) : ASSISTANT_MAX_TOKENS);
+    setText(null);
+  };
+  return (
+    <div className="card nf-asst-max-tokens">
+      <h4 className="font-semibold text-sm mb-2">Потолок ответа (max_tokens)</h4>
+      <div className="flex items-center gap-1.5 flex-wrap">
+        {[8000, 16000, 24000, 32000].map((n) => (
+          <button key={n} className={`chip !px-2.5 !py-1 text-xs ${value === n ? 'bg-accent2 text-white' : ''}`} onClick={() => onChange(n)}>
+            {n / 1000}k
+          </button>
+        ))}
+        <input
+          type="number"
+          min={256}
+          step={500}
+          className="input !py-1 w-24 text-sm"
+          aria-label="Потолок ответа ассистента, токенов"
+          value={text ?? value}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === 'Enter' && commit()}
+        />
+      </div>
+      <p className="text-xs text-gray-500 mt-1.5">
+        Только для ассистента. Сюда входит и размышление модели, поэтому на думающих ставьте с запасом. Глубина размышления
+        берётся из пресета: «Размышление и выборка».
+      </p>
     </div>
   );
 }

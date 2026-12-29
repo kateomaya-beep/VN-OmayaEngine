@@ -489,6 +489,19 @@ function providerHttpError(status: number, bodyText: string): Error {
   return new Error(`Провайдер вернул ${status}${detail ? `: ${detail}` : ''}`);
 }
 
+// Размышление съело весь потолок, до текста не дошло. В тексте ошибки есть слово
+// «reasoning», но ступень тут ни при чём: поднимать её — значит думать ещё дольше, а
+// повторять с тем же потолком бесполезно. Говорим прямо, что поменять.
+const isOutputExhausted = (errText: string) =>
+  /(token limit|max_(completion_)?tokens)[^.]{0,40}exhausted|exhausted by[^.]{0,30}(reasoning|thinking)|increase max_(completion_|output_)?tokens/i.test(errText);
+function outputExhausted(req: CompletionRequest, errText: string): Error {
+  return new Error(
+    `Модель потратила весь потолок ответа (${req.maxTokens ?? '?'} ток.) на размышление, на текст не осталось. ` +
+      'Увеличьте «Потолок ответа» или уменьшите глубину размышления в пресете.' +
+      `\nОтвет провайдера: ${providerMessage(errText)}`
+  );
+}
+
 // Модель отказала, а менять запрос игрок запретил: называем причину и место, где
 // это решается, вместо общей догадки «проверьте параметры».
 function refusedAsSet(errText: string): Error {
@@ -568,7 +581,9 @@ function loadLsSet(key: string): Set<string> {
 const LEARNED_V_KEY = 'nf_learned_targets_v';
 // v4: Gemini 4 (argon / carbon / hydrogen / neon) — на «none» отвечали 400, и
 // общая ветка навсегда переставала слать им ступень: выбор глубины не действовал.
-const LEARNED_V = 4;
+// v5: ошибка «размышление съело весь потолок» принималась за отказ от ступени, и
+// low навсегда становился high. Выученные ступени забываем: верные выучатся заново.
+const LEARNED_V = 5;
 
 function forgetStaleLearned(): void {
   try {
@@ -582,6 +597,8 @@ function forgetStaleLearned(): void {
       );
       localStorage.setItem(NO_EFFORT_LS_KEY, JSON.stringify(kept));
     }
+    // Строками: сами константы объявлены ниже и здесь ещё не готовы.
+    for (const k of ['nf_effort_floor', 'nf_effort_ceil']) localStorage.removeItem(k);
     localStorage.setItem(LEARNED_V_KEY, String(LEARNED_V));
   } catch {
     /* приватный режим — переживём */
@@ -1118,6 +1135,7 @@ const openAiCompatible: Provider = {
     //  - новые модели OpenAI требуют max_completion_tokens вместо max_tokens.
     if (res.status === 400) {
       const errText = await res.text().catch(() => '');
+      if (isOutputExhausted(errText)) throw outputExhausted(req, errText);
       // Отпечаток запроса в лог: по нему видно, ЧЕМ именно не понравился запрос —
       // ролями (последняя роль важна), префиллом, вложениями или размером.
       logEvent(
@@ -1337,6 +1355,10 @@ const openAiCompatible: Provider = {
       );
     };
     let res = await postStream(effort);
+    if (res.status === 400) {
+      const t = await res.clone().text().catch(() => '');
+      if (isOutputExhausted(t)) throw outputExhausted(req, t);
+    }
     if (res.status === 400 && !noStreamUsage.has(target)) {
       const t = await res.clone().text().catch(() => '');
       if (/stream_options|include_usage/i.test(t)) {

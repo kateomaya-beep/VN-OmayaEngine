@@ -68,6 +68,9 @@ export const MODEL_PROFILES: { id: ModelProfile; label: string; hint: string }[]
 // Доступны из верхней панели везде и всегда, даже без открытого проекта. В будущем —
 // версии пресета / назначение шаблонов на истории; пока один общий. Хранится в
 // localStorage, как и подключение к ИИ.
+/** С запасом: думающие модели (Neon) требуют около 10 тысяч ещё до первого слова ответа. */
+export const ASSISTANT_MAX_TOKENS = 16000;
+
 export interface PresetSettings {
   preset: PromptPreset;
   // Отдельный пресет для режима «классический РП»: там нет JSON-контракта, спрайтов
@@ -121,6 +124,8 @@ export interface PresetSettings {
   assistantInstructions: string;
   // Слать ассистенту текстовые блоки активного пресета (как рассказчику). Вкл по умолчанию.
   assistantSendPreset: boolean;
+  /** Потолок ответа ассистента, отдельно от рассказчика. В него входит и размышление модели. */
+  assistantMaxTokens: number;
   // Профиль автора — для ассистента, и только для него (в ход рассказчика не
   // уходит). Один на все проекты и чаты: кто ты, как к тебе обращаться, как с
   // тобой общаться, и справочные заметки, которые ассистент берёт только по просьбе.
@@ -199,6 +204,7 @@ function defaults(): PresetSettings {
     assistantPersona: '',
     assistantInstructions: NARRATIVE_DIRECTIVE,
     assistantSendPreset: true,
+    assistantMaxTokens: ASSISTANT_MAX_TOKENS,
     userProfile: emptyUserProfile(),
     narrativeLanguage: 'ru',
     temperature: 0.9,
@@ -291,6 +297,8 @@ function load(): PresetSettings {
       // строку (автор стёр) оставляем пустой.
       assistantInstructions: typeof v.assistantInstructions === 'string' ? v.assistantInstructions : NARRATIVE_DIRECTIVE,
       assistantSendPreset: typeof v.assistantSendPreset === 'boolean' ? v.assistantSendPreset : true,
+      assistantMaxTokens:
+        typeof v.assistantMaxTokens === 'number' && v.assistantMaxTokens >= 256 ? Math.round(v.assistantMaxTokens) : ASSISTANT_MAX_TOKENS,
       userProfile: normalizeUserProfile(v.userProfile),
       narrativeLanguage: v.narrativeLanguage === 'en' ? 'en' : 'ru',
       temperature: num(v.temperature, d.temperature),

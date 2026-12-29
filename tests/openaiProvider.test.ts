@@ -78,3 +78,26 @@ it('отмена срабатывает и во время паузы перед
   expect(Date.now() - t0).toBeLessThan(600);
   expect(sent.length).toBe(1);
 });
+
+it('размышление съело потолок: один запрос, понятная ошибка, ступень остаётся выбранной', async () => {
+  for (const model of ['gemini-4-neon', 'glm-5.2']) {
+    useConnection.getState().setConnection({ provider: 'openai-compatible', baseUrl: 'https://gw.test/v1', model });
+    sent.length = 0;
+    gateway(() => err(400, 'The output token limit was exhausted by model reasoning before an answer was produced. Increase max_tokens or use a lower reasoning setting. This model usually needs max_tokens of at least 9728.'));
+    await expect(turn({ reasoningEffort: 'low' })).rejects.toThrow(/Потолок ответа/);
+    await expect(turn({ reasoningEffort: 'low', onDelta: undefined })).rejects.toThrow(/Потолок ответа/);
+    expect(sent.map((b) => b.reasoning_effort)).toEqual(['low', 'low']);
+  }
+});
+
+it('потолок ассистента: свой, старые сохранения получают запас', async () => {
+  const load = async (v: object) => {
+    localStorage.setItem('nf_preset', JSON.stringify(v));
+    vi.resetModules();
+    return (await import('../src/ai/presetSettings')).getPresetSettings();
+  };
+  expect((await load({ maxOutputTokens: 4000 })).assistantMaxTokens).toBe(16000);
+  expect(await load({ assistantMaxTokens: 24000, maxOutputTokens: 4000 })).toMatchObject({ assistantMaxTokens: 24000, maxOutputTokens: 4000 });
+  expect((await load({ assistantMaxTokens: 'x' })).assistantMaxTokens).toBe(16000);
+  localStorage.removeItem('nf_preset');
+});
