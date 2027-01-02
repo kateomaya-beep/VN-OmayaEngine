@@ -1,3 +1,4 @@
+import { getPresetSettings } from '../../ai/presetSettings';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Project } from '../../shared/types';
@@ -138,6 +139,8 @@ export function LibraryPage() {
     const p = createEmptyProject(title.trim() || 'Без названия');
     // 'vn' не пишем: это дефолт, и поле в записи ни к чему.
     if (appMode === 'rp') p.mode = 'rp';
+    const ps = getPresetSettings();
+    p.storyLanguage = ps.newStoryLanguage ?? ps.narrativeLanguage;
     await saveProject(p);
     setCreating(false);
     setTitle('');

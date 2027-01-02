@@ -132,7 +132,10 @@ export interface PresetSettings {
   userProfile: UserProfile;
   // Язык ПОВЕСТВОВАНИЯ (нарратив/реплики/выборы), НЕ язык интерфейса. Влияет на язык,
   // на котором ИИ пишет текст истории. Пока ru/en.
+  /** Язык историй, у которых своего ещё нет (созданных до storyLanguage). */
   narrativeLanguage: 'ru' | 'en';
+  /** Язык новых историй; нет — как narrativeLanguage. */
+  newStoryLanguage?: 'ru' | 'en';
   temperature: number;
   // Ядерная выборка. undefined — не шлём вовсе (провайдер решает сам). Крутить
   // ВМЕСТЕ с температурой не стоит: оба режут один и тот же хвост распределения.
@@ -301,6 +304,7 @@ function load(): PresetSettings {
         typeof v.assistantMaxTokens === 'number' && v.assistantMaxTokens >= 256 ? Math.round(v.assistantMaxTokens) : ASSISTANT_MAX_TOKENS,
       userProfile: normalizeUserProfile(v.userProfile),
       narrativeLanguage: v.narrativeLanguage === 'en' ? 'en' : 'ru',
+      newStoryLanguage: v.newStoryLanguage === 'en' || v.newStoryLanguage === 'ru' ? v.newStoryLanguage : undefined,
       temperature: num(v.temperature, d.temperature),
       topP: typeof v.topP === 'number' ? v.topP : undefined,
       frequencyPenalty: typeof v.frequencyPenalty === 'number' ? v.frequencyPenalty : undefined,

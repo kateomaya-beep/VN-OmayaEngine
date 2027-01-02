@@ -1,3 +1,4 @@
+import { keepWords } from './dictionary';
 import type { Project } from '../shared/types';
 import { normalizeNarrativeMode } from '../shared/types';
 import {
@@ -57,6 +58,7 @@ export async function archiveProject(id: string): Promise<void> {
     const db = await getDB();
     await db.put('archive', { id, ...meta, size: blob.size, blob });
   }
+  keepWords(project);
   await removeProjectFromIdb(id);
   logEvent('info', 'save', `Проект «${project.meta.title}» убран в архив`);
 }

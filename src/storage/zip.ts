@@ -13,7 +13,8 @@ export async function exportProjectZip(
   opts: { includeProgress?: boolean } = {}
 ): Promise<Blob> {
   const zip = new JSZip();
-  zip.file('project.json', JSON.stringify(project, null, 2));
+  // Словарик — личное, как и сохранения: чужим вместе с историей не отдаём.
+  zip.file('project.json', JSON.stringify(opts.includeProgress ? project : { ...project, dictionary: undefined }, null, 2));
   const assetsFolder = zip.folder('assets')!;
   for (const asset of project.assets) {
     const blob = await getAssetBlob(asset.blobKey);

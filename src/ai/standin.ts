@@ -97,7 +97,7 @@ export function standinConnection(): { conn: ApiConnection; keyRole: string } | 
 const ACT = /^(трах(н|а[елю])|клитор|влагалищ|эрекци|промежност|clit|vagina|erection|pussy$)/;
 const HINT = /^(стон(ет|ут|а|у|ы|ешь)|член$|член(а|ом|у)$|возбужд|соск(и|ов|ам|у|а)|сосок|ягодиц|бедр|обнажен|голы[йхем]|голая|голую|голой|раздев|разден|трусик|лифчик|бюстгальтер|ширинк|ласка(л|ет|ть|ю)|целу(ет|ю|й)|поцелу|похот|вожделен|naked|undress|moan|nipple|thrust|thigh|arous|cock$|kiss)/;
 const TOPIC = /^(секс|минет|куннилинг|оргазм|вагин|пенис|мастурб|дроч|презерватив|интимн|sex|orgasm|penis|blowjob|cunniling|masturbat|condom)/;
-const PHRASE = /(вош[её]л|вошла|входит|вхожу|войди|проник\S*) (в|внутрь) (не[её]|него|меня|тебя)|(занима\S+|займ[её]мся|заняться) (любовью|сексом)|make love|having sex/i;
+const PHRASE = /(вош[её]л|вошла|входит|вхожу|войди|проник\S*) (в|внутрь) (не[её]|него|меня|тебя)|(занима\S+|займ[её]мся|заняться) (любовью|сексом)|make love|having sex|(push|slid|slide|sink|sank|enter|thrust)\S* (in|into|inside) (her|him|you|me)\b/i;
 const noSpeech = (t: string) => t.replace(/«[^»]*»|“[^”]*”|"[^"\n]*"/g, ' ');
 
 export function heatOf(raw: string, own = ''): number {
@@ -128,11 +128,16 @@ export function heatOf(raw: string, own = ''): number {
 const AGE_RE = /(?:возраст|\bage)\s*[:—–=-]?\s*(\d{1,2})(?!\d)|(?:^|\D)(\d{1,2})\s*[- ]?летн(?!\S*\s+(?:брак|дружб|опыт|стаж|юбиле|истори|отношен|перерыв|срок|контракт|виски|вино|коньяк|сын|доч|брат|сестр|племянн))|(?:^|[^а-яё])(?:ей|ему|мне|тебе)\s+(?:сейчас\s+|всего\s+|только\s+)?(\d{1,2})\s*(?:лет|год)|(?:^|\D)(\d{1,2})[\s-]*(?:years?[\s-]*old|y\/?o)(?![a-z])/gi;
 const agesIn = (text: string) => [...text.matchAll(AGE_RE)].map((m) => Number(m[1] ?? m[2] ?? m[3] ?? m[4])).filter((n) => n > 0);
 const SCHOOL_RE = /(^|[^а-яё])(школьни[кц]|несовершеннолетн|восьмиклассни|девятиклассни|десятиклассни)/i;
-export const mentionsMinor = (text: string) => agesIn(text).some((n) => n < 18) || SCHOOL_RE.test(text);
+// То же для английских ролок. «went to high school together» — про прошлое, не считаем.
+const EN_MINOR_RE = /\b(school ?(girl|boy)s?|(high|middle)[- ]school(er|ers|[- ](student|girl|boy|freshman|sophomore|junior|senior)s?)|under-?age|teenage(r|d)?|(ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)[- ]years?[- ]old)\b/i;
+const EN_IS_RE = /\b(?:she|he|i)(?:['’](?:s|m)| is| am| just turned| turned) (?:only |just |barely )?(?:([1-9]|1[0-7])|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)(?=[.,;!?"”]|\s*$)/im;
+export const mentionsMinor = (text: string) => agesIn(text).some((n) => n < 18) || SCHOOL_RE.test(text) || EN_MINOR_RE.test(text) || EN_IS_RE.test(text);
 /** В карточке возраст самого человека назван первым: дочь пяти лет в биографии его не меняет. */
 export const cardIsMinor = (text: string) => {
   const own = agesIn(text)[0];
-  return own !== undefined ? own < 18 : SCHOOL_RE.test(text.replace(/бывш\S*\s+\S+/gi, ''));
+  if (own !== undefined) return own < 18;
+  const now = text.replace(/(бывш\S*|former|ex-?)\s*\S+/gi, '');
+  return SCHOOL_RE.test(now) || EN_MINOR_RE.test(now);
 };
 
 function sceneHasMinor(project: Project, state: RuntimeState, scene: string): boolean {

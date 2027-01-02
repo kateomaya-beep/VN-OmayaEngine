@@ -1,3 +1,4 @@
+import { storyLanguage } from './storyLanguage';
 import type { Project, RuntimeState, LlmMessage, PhoneMessage, PhoneChat, PhoneContact } from '../shared/types';
 import { getAssetBlob } from '../storage/db';
 import { blobToRef } from './imageProvider';
@@ -331,7 +332,7 @@ async function generateGroupReplies(
   opts?: { spontaneous?: boolean; signal?: AbortSignal }
 ): Promise<ChatTurn> {
   const ps = getPresetSettings();
-  const narr = ps.narrativeLanguage === 'en' ? 'English' : 'Russian (русский)';
+  const narr = storyLanguage(project, ps) === 'en' ? 'English' : 'Russian (русский)';
   const members = chat.participantIds
     .map((id) => findContact(state, id))
     .filter((c): c is PhoneContact => !!c && !c.hidden);
@@ -451,7 +452,7 @@ export async function generatePhoneReply(
   signal?: AbortSignal
 ): Promise<{ texts: string[]; events: ChatEvent[] }> {
   const ps = getPresetSettings();
-  const narr = ps.narrativeLanguage === 'en' ? 'English' : 'Russian (русский)';
+  const narr = storyLanguage(project, ps) === 'en' ? 'English' : 'Russian (русский)';
 
   const contact = findContact(state, characterId);
   const charName = contact
@@ -466,7 +467,7 @@ export async function generatePhoneReply(
     photoRule(),
     eventRule(narr),
     `- One message or a burst of up to 4 short ones; each message on its own line (a line = a bubble).`,
-    `- Write in ${narr}. Texting culture where it fits the character: casual tone, abbreviations, emoji, Russian smiley parentheses ) )) ))). A formal or cold character texts formally.`,
+    `- Write in ${narr}. Texting culture where it fits the character: casual tone, abbreviations, emoji${storyLanguage(project, ps) === 'en' ? '' : ', Russian smiley parentheses ) )) )))'}. A formal or cold character texts formally.`,
     `- Output only the literal words ${charName} types.`,
     `- Forbidden: tone or emotion labels ("(Playful):", "[teasing]", "Amused:"), asterisk actions, narration, stage directions, name prefixes, quotes around the whole message, JSON, commentary. ")))" smileys are fine; "(playful)" labels are not.`,
     `- Short texting lines, not paragraphs. Never stop mid-sentence.`,
@@ -610,7 +611,7 @@ export async function generateIncomingSms(
   signal?: AbortSignal
 ): Promise<{ texts: string[]; events: ChatEvent[] }> {
   const ps = getPresetSettings();
-  const narr = ps.narrativeLanguage === 'en' ? 'English' : 'Russian (русский)';
+  const narr = storyLanguage(project, ps) === 'en' ? 'English' : 'Russian (русский)';
   const contact = findContact(state, characterId);
   const charName = contact
     ? nameOfContact(project, state, contact)

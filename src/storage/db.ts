@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Project, SaveSlot, Character, AssetMeta, NarrativeMode, RuntimeState } from '../shared/types';
 import { normalizeProject, normalizeRuntimeState } from '../shared/factory';
 import { uid } from '../shared/utils';
+import { keepWords } from './dictionary';
 import {
   dataApiAvailable,
   saveProjectToDisk,
@@ -369,6 +370,7 @@ export async function copySpritesToCharacter(
 export async function deleteProject(id: string): Promise<void> {
   const db = await getDB();
   const project = await db.get('projects', id);
+  keepWords(project);
   if (project) {
     for (const asset of project.assets) {
       await db.delete('assets', asset.blobKey).catch(() => {});

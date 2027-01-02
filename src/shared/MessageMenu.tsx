@@ -48,7 +48,7 @@ export function MessageMenu({ items, disabled }: { items: MessageMenuItem[]; dis
         ⋯
       </button>
       {open && (
-        <div className="absolute right-0 top-full mt-1 z-30 w-44 rounded-[12px] py-1 text-sm bg-[rgba(16,13,24,0.94)] border border-[rgba(180,150,255,0.2)] shadow-[0_16px_40px_rgba(0,0,0,0.5)] backdrop-blur-xl">
+        <div data-menu-open className="absolute right-0 top-full mt-1 z-30 w-44 rounded-[12px] py-1 text-sm bg-[rgba(16,13,24,0.94)] border border-[rgba(180,150,255,0.2)] shadow-[0_16px_40px_rgba(0,0,0,0.5)] backdrop-blur-xl">
           {items.map((it, i) => (
             <button
               key={i}

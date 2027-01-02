@@ -1,3 +1,5 @@
+import { StoryLanguageField, useOpenStory } from './StoryLanguageField';
+import { withStoryLanguage } from '../../ai/storyLanguage';
 import { useRef, useState } from 'react';
 import { useConnPanel } from './connPanelStore';
 import { Modal, Field } from '../../shared/ui';
@@ -47,7 +49,9 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
   const [shareFor, setShareFor] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // ГЛОБАЛЬНЫЙ пресет — один на все истории, доступен везде и всегда.
-  const cfg = usePresetSettings((s) => s.settings);
+  const stored = usePresetSettings((s) => s.settings);
+  const story = useOpenStory();
+  const cfg = withStoryLanguage(stored, story?.project);
   const patchStore = usePresetSettings((s) => s.patch);
   const setModelProfile = usePresetSettings((s) => s.setModelProfile);
   // Пресет ВСЕГДА показывается для текущего режима приложения — того самого, в
@@ -161,7 +165,7 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
         return;
       }
       if (!confirm(`Вернуть «${alt.name}» к исходному? Правки блоков и регулярок будут потеряны.`)) return;
-      const fresh = await loadDrD(cfg.narrativeLanguage, isRp ? 'rp' : 'vn');
+      const fresh = await loadDrD(usePresetSettings.getState().settings.narrativeLanguage, isRp ? 'rp' : 'vn');
       saveAlt({ ...fresh, id: alt.id, ...(alt.copyOf ? { copyOf: alt.copyOf, name: alt.name, preset: { ...fresh.preset, name: alt.name } } : {}) });
       return;
     }
@@ -187,7 +191,7 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
       // Пресет Таверны — не замена нашего, а ещё один пресет рядом, под текущий
       // режим: блоки движка (контракт, сводка, Game Master) встают в него сами.
       if (isSillyTavernPreset(json)) {
-        addAlt(importSillyTavernPreset(json, { name: file.name.replace(/\.json$/i, ''), lang: cfg.narrativeLanguage, mode: isRp ? 'rp' : 'vn' }));
+        addAlt(importSillyTavernPreset(json, { name: file.name.replace(/\.json$/i, ''), lang: usePresetSettings.getState().settings.narrativeLanguage, mode: isRp ? 'rp' : 'vn' }));
         return;
       }
       const parsed = parsePresetJson(json);
@@ -495,19 +499,7 @@ export function PresetPanel({ open, onClose }: { open: boolean; onClose: () => v
           {/* Выборов в текстовом РП нет вовсе — настраивать их частоту незачем. */}
           {!isRp && <ChoiceFrequencyField cfg={cfg} patch={patch} />}
           <GuidedThinkingField cfg={cfg} patch={patch} isRp={isRp} preset={preset} onPreset={savePreset} />
-          <Field label="Язык повествования (язык текста истории, не интерфейса)">
-            <div className="flex gap-2">
-              {(['ru', 'en'] as const).map((lg) => (
-                <button
-                  key={lg}
-                  className={`chip !px-3 !py-1.5 ${cfg.narrativeLanguage === lg ? 'bg-accent2 text-white' : ''}`}
-                  onClick={() => patch({ narrativeLanguage: lg })}
-                >
-                  {lg === 'ru' ? 'Русский' : 'English'}
-                </button>
-              ))}
-            </div>
-          </Field>
+          <StoryLanguageField />
         </div>
       </div>
 
@@ -1198,7 +1190,7 @@ function AltPresetCard({
   const addDrd = async () => {
     setBusy(true);
     try {
-      onAdd(await loadDrD(cfg.narrativeLanguage, mode));
+      onAdd(await loadDrD(usePresetSettings.getState().settings.narrativeLanguage, mode));
     } catch (e) {
       alert('Не удалось добавить Dr. D: ' + (e as Error).message);
     } finally {
@@ -1297,7 +1289,7 @@ function AltPresetCard({
         <p className="text-[11px] text-gray-400 mt-1">
           У Dr. D своё размышление (<code>{'<think>'}</code>, блок «cot.») и виджеты под ответом: часы-HUD,
           лента твитов, заметки, логи, таро, GliTch — каждый включается своим тумблером в блоках ниже. Язык
-          {cfg.narrativeLanguage === 'ru' ? ' переключён на русский (⚖︎ rus., стоп-слова rus., русские виджеты)' : ' — английский'}.
+          {usePresetSettings.getState().settings.narrativeLanguage === 'ru' ? ' русский: включены ⚖︎ rus., стоп-слова rus. и русские виджеты; в английской истории вместо блоков rus. уходят eng.' : ' — английский'}.
         </p>
       )}
     </div>

@@ -1,3 +1,6 @@
+import { storyLanguage } from '../../../ai/storyLanguage';
+import { WordLens } from './WordLens';
+import { EnglishCheck, type SentCheck } from './EnglishCheck';
 import { useConnection } from '../../../ai/connection';
 import { useStandin, type WriterChoice } from '../../../ai/standin';
 import type { TurnWriter } from '../../../shared/types';
@@ -61,6 +64,7 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
   const scrollRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [editText, setEditText] = useState('');
+  const [sentCheck, setSentCheck] = useState<SentCheck | null>(null);
 
   const state = s.state;
   const project = s.project;
@@ -153,6 +157,26 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
   }, [s.thinking]);
 
   if (!project || !state) return null;
+  const english = storyLanguage(project) === 'en';
+  // Проза ближайшего ответа рассказчика перед этим местом — чтобы проверка знала, о чём речь.
+  const replyBefore = (i: number) => {
+    for (let k = i - 1; k >= 0; k--) if (history[k].role === 'assistant') return (rendered[k]?.text ?? '').replace(WIDGET_RE, '');
+    return '';
+  };
+  const checkSent = (i: number) => {
+    const { content } = history[i];
+    const text = rendered[i]?.text.replace(WIDGET_RE, '').trim() ?? '';
+    // Метку хода и служебные пометки не трогаем: меняем только сам текст внутри.
+    setSentCheck({
+      text,
+      before: replyBefore(i),
+      apply: (fixed) => {
+        if (usePlayerStore.getState().state?.history[i]?.content !== content || !text || !content.includes(text)) return false;
+        usePlayerStore.getState().editHistoryMessage(i, content.replace(text, () => fixed));
+        return true;
+      },
+    });
+  };
 
   const startEdit = (i: number, text: string) => {
     setEditing(i);
@@ -251,6 +275,8 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
                 rivals={canSwipe && standinReady ? { main: mainModel || 'основная', standin: standin.conn.model!, ask: (who) => void s.addSwipe(who) } : undefined}
                 writer={m.writer?.standin || m.swipeBy ? m.writer : undefined}
                 busy={s.thinking}
+                translate={english && !mine}
+                onCheck={english && mine ? () => checkSent(i) : undefined}
               />
             );
           })}
@@ -310,6 +336,11 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
         </div>
       </div>
 
+      {english && (
+        <div className="relative">
+          <WordLens feed={scrollRef} />
+        </div>
+      )}
       {standinReady && (
         <div className="relative px-3 sm:px-4 py-1.5 bg-[var(--pl-bubble-bg)] border-t border-[rgba(180,150,255,0.14)]">
           <label className="max-w-4xl mx-auto flex items-center gap-2 text-xs text-gray-400 nf-writer-choice">
@@ -321,6 +352,9 @@ export function RpChat({ hasNotes, onOpenNotes }: { hasNotes: boolean; onOpenNot
             </select>
           </label>
         </div>
+      )}
+      {english && (
+        <EnglishCheck draft={s.draft} before={replyBefore(history.length)} onReplace={(t) => s.setDraft(t)} sent={sentCheck} onSentDone={() => setSentCheck(null)} />
       )}
       <Console
         disabled={s.thinking}
@@ -405,6 +439,8 @@ function Message({
   rivals,
   writer,
   illustrate,
+  translate,
+  onCheck,
 }: {
   mine: boolean;
   who: string;
@@ -434,6 +470,9 @@ function Message({
   writer?: TurnWriter;
   /** Ячейка иллюстрации «по просьбе» и текст, по которому её рисовать. */
   illustrate?: { key: string; recent: string };
+  /** Слова в тексте переводятся по нажатию (см. WordLens). */
+  translate?: boolean;
+  onCheck?: () => void;
 }) {
   const drawIllustration = usePlayerStore((x) => x.drawIllustration);
   const manual = usePlayerStore((x) => (illustrate ? x.project?.imageGen?.illustrations?.[illustrate.key] : undefined));
@@ -442,6 +481,7 @@ function Message({
   const menuItems: MessageMenuItem[] = [];
   if (onStartEdit) menuItems.push({ icon: '✎', label: 'Редактировать', onClick: onStartEdit });
   if (onCopy) menuItems.push({ icon: '⧉', label: 'Копировать', onClick: onCopy });
+  if (onCheck) menuItems.push({ icon: '✓', label: 'Проверить английский', onClick: onCheck });
   if (onNewSwipe) menuItems.push({ icon: '↻', label: 'Другой вариант', onClick: onNewSwipe });
   if (rivals) {
     menuItems.push({ icon: '✍', label: `Вариант от ${rivals.main}`, onClick: () => rivals.ask('main') });
@@ -539,6 +579,7 @@ function Message({
               lineAsParagraph — разбивка по одиночным переводам строк, как в Таверне. */}
           {/* Метки иллюстраций режут прозу на куски: картинка встаёт ровно туда,
               где её поставил рассказчик. Недописанная метка на потоке не видна. */}
+          <div {...(translate ? { 'data-translate': '' } : {})}>
           {splitIllustrations(text).map((part, k) =>
             part.caption !== undefined ? (
               <IllustrationCard key={k} caption={part.caption} recent={illustrate?.recent} interactive={!streaming && !pending} />
@@ -556,6 +597,7 @@ function Message({
               />
             )
           )}
+          </div>
           {streaming && (
             <span className="inline-block w-1.5 h-4 align-text-bottom ml-0.5 bg-[var(--pl-accent)] animate-pulse" />
           )}

@@ -1,3 +1,4 @@
+import { storyLanguage, withStoryLanguage } from './storyLanguage';
 import type { ApiConnection, TurnWriter, Project, RuntimeState, AiTurn, CanonicalFact, AudioMood, MemoryBookEntry, PhoneState, InventoryItem, RandomEventType } from '../shared/types';
 import { RELATIONSHIP_META, PHONE_BALANCE_STAT, initialPhoneState, RANDOM_EVENT_LABELS, normalizeNarrativeMode } from '../shared/types';
 import { pushToast } from '../shared/toast';
@@ -122,8 +123,8 @@ const FALLBACK_CHOICE_TEXTS: Record<'ru' | 'en', { afterDialogue: string[]; afte
   },
 };
 
-export function fallbackChoices(turn: AiTurn): AiTurn['choices'] {
-  const lang = getPresetSettings().narrativeLanguage === 'en' ? 'en' : 'ru';
+export function fallbackChoices(turn: AiTurn, project?: Project): AiTurn['choices'] {
+  const lang = storyLanguage(project);
   const lastContent = [...turn.beats]
     .reverse()
     .find((b) => b.type === 'dialogue' || b.type === 'narration' || b.type === 'thought');
@@ -164,7 +165,7 @@ export async function applyTurn(
   // выборами. Промпт этого требует, но модель иногда всё равно присылает []; тогда
   // подставляем нейтральный набор, чтобы игрок никогда не упирался в пустой экран.
   if (!rpMode && choiceGap === 0 && turn.choices.length === 0) {
-    turn.choices = fallbackChoices(turn);
+    turn.choices = fallbackChoices(turn, project);
     logEvent('warn', 'turn', 'ИИ не прислал выборы — подставлен запасной набор');
   }
   let lastChoiceTurn = state.lastChoiceTurn ?? -1e9;
@@ -779,7 +780,7 @@ function narratorRequest(project: Project, state: RuntimeState, req: BuiltReques
     prefill: req.prefill,
     temperature: ps.temperature,
     // Потолок ответа — с запасом на размышление и сводку (см. turnMaxTokens).
-    maxTokens: turnMaxTokens(getPresetSettings(), req.mode, connection?.conn).value,
+    maxTokens: turnMaxTokens(withStoryLanguage(getPresetSettings(), project), req.mode, connection?.conn).value,
     reportCut: true,
     // Глубина родного размышления — ровно выбранная в настройках. С «Управляемым
     // размышлением» не связана: план — что проверить, ступень — сколько думать.

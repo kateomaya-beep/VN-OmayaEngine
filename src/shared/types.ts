@@ -527,6 +527,10 @@ export interface Project {
   // ЭТОТ сеттинг бессмыслен в отрыве от него и должен ехать вместе при экспорте.
   // Хранится как есть, включая записи о применённых правках и их откате.
   assistantChat?: unknown[];
+  /** Язык текста истории. Нет — прежняя общая настройка (см. ai/storyLanguage.ts). */
+  storyLanguage?: 'ru' | 'en';
+  /** Словарик: слова и фразы, на которые нажимали в этой истории. */
+  dictionary?: DictionaryEntry[];
   playerTheme?: PlayerTheme; // пер-проектное оформление плеера (мини-мастерская)
   imageGen?: ImageGenConfig; // CG-студия: генерация кат-сцен через image-API
   randomEvents?: RandomEventConfig; // случайные сюжетные события (Batch 6 §3)
@@ -1947,4 +1951,27 @@ export interface SaveSlot {
   checkpointId?: string; // стабильный id чекпоинта (для ссылок форка)
   parentCheckpointId?: string; // от какого чекпоинта форкнулись (внутри прохождения)
   branchName?: string; // имя чекпоинта/ветки для UI
+}
+
+/** Запись словарика: что нажали, где это стояло и что оно значит там. */
+export interface DictionaryEntry {
+  id: string;
+  kind: 'word' | 'phrase';
+  text: string;
+  /** Фраза из ролки. */
+  sentence: string;
+  translation: string;
+  ipa?: string;
+  /** Начальная форма, если отличается. */
+  base?: string;
+  note?: string;
+  at: number;
+}
+
+/** То, что нужно знать о блоке пресета, чтобы перевести его правила. */
+export interface PromptBlockLike {
+  name: string;
+  enabled: boolean;
+  content: string;
+  builtinKey?: string;
 }

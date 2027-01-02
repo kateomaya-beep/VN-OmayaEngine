@@ -1,3 +1,4 @@
+import { LANG_KEY_ROLE, useLangConnection } from '../../ai/langHelp';
 import { useRequestTrace } from '../../ai/requestTrace';
 import { useEffect, useState } from 'react';
 import { Modal } from '../../shared/ui';
@@ -22,6 +23,7 @@ const SECTIONS: { id: ConnSection; label: string }[] = [
   { id: 'main', label: '⚡ Основное' },
   { id: 'standin', label: '🔞 Сменщик' },
   { id: 'assistant', label: '🪄 Ассистент' },
+  { id: 'english', label: '🔤 Английский' },
   { id: 'summary', label: '🧠 Саммари' },
   { id: 'images', label: '🖼 Картинки' },
   { id: 'embeddings', label: '🔎 Поиск по прошлому' },
@@ -68,6 +70,7 @@ export function ConnectionPanel({ open, onClose }: { open: boolean; onClose: () 
       </div>
       {section === 'standin' && <StandinSection />}
       {section === 'assistant' && <AssistantSection />}
+      {section === 'english' && <EnglishSection />}
       {section === 'summary' && <SummarySection />}
       {section === 'images' && <ImageConnectionField project={playerProject} />}
       {section === 'embeddings' && <EmbeddingsSection />}
@@ -233,6 +236,43 @@ function AssistantSection() {
           </button>
           <ApiConnectionField conn={asst.conn} keyRole={ASSISTANT_KEY_ROLE} onChange={(conn) => asst.set({ conn })} />
           {!asst.conn.model && <p className="text-[11px] text-amber-300 mt-1">Пока модель не выбрана, ассистент ходит через основное подключение.</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function EnglishSection() {
+  const eng = useLangConnection();
+  const connection = useConnection((s) => s.connection);
+  return (
+    <div className="nf-conn-english">
+      <p className="text-xs text-gray-500 mb-3">
+        Перевод слов и фраз по нажатию и кнопка «Проверить» в английских историях. К рассказчику эти запросы не попадают.
+      </p>
+      <label className="flex items-start gap-2 text-sm cursor-pointer mb-3">
+        <input type="checkbox" className="mt-1" checked={eng.enabled} onChange={(e) => eng.set({ enabled: e.target.checked })} />
+        <span>
+          Отдельное подключение для перевода и проверки
+          <span className="block text-[11px] text-gray-500">
+            Хватит быстрой недорогой модели, лучше без долгого размышления: перевод придёт скорее. Выключено — запросы идут через основное.
+          </span>
+        </span>
+      </label>
+      {eng.enabled && (
+        <>
+          <PresetPicker conn={eng.conn} keyRole={LANG_KEY_ROLE} onApply={(c) => eng.set({ conn: c })} />
+          <button
+            className="btn-ghost !px-3 !py-1 text-xs mb-2"
+            onClick={() => {
+              setApiKey(LANG_KEY_ROLE, getApiKey(connection.provider));
+              eng.set({ conn: { provider: connection.provider, baseUrl: connection.baseUrl, model: eng.conn.model || connection.model } });
+            }}
+          >
+            Взять адрес и ключ из основного
+          </button>
+          <ApiConnectionField conn={eng.conn} keyRole={LANG_KEY_ROLE} onChange={(conn) => eng.set({ conn })} />
+          {!eng.conn.model && <p className="text-[11px] text-amber-300 mt-1">Пока модель не выбрана, запросы идут через основное подключение.</p>}
         </>
       )}
     </div>

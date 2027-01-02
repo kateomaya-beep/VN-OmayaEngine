@@ -1,3 +1,4 @@
+import { ENGLISH_LANGUAGE_RULE, ENGLISH_PROSE, englishBlocks, ownsEnglishProse, toEnglishRules, withStoryLanguage } from './storyLanguage';
 import type { NarrativeMode, Project, RuntimeState, LlmMessage, MemoryBookEntry, ApiConnection } from '../shared/types';
 import { AUDIO_MOODS, DEFAULT_TURN_LENGTH, DEFAULT_BAN_WORDS, PHONE_BALANCE_STAT, normalizeNarrativeMode } from '../shared/types';
 import { FORMAT_REMINDER } from './directorPrompt';
@@ -1201,7 +1202,8 @@ export async function buildRequest(
   const mode = normalizeNarrativeMode(project.mode);
   // ГЛОБАЛЬНЫЙ пресет/настройки генерации (не на проект) — с поправкой на
   // альтернативный пресет РП, если он выбран (его выборка и регулярки).
-  const ps = settingsForMode(getPresetSettings(), mode);
+  const ps = withStoryLanguage(settingsForMode(getPresetSettings(), mode), project);
+  const english = ps.narrativeLanguage === 'en';
   // Переменные {{setvar}}/{{getvar}} живут один запрос: блоки читаются по порядку,
   // и то, что поставил тумблер выше, видно блокам ниже — как в Таверне.
   const ctx: MacroContext = { project, state, vars: new Map() };
@@ -1294,7 +1296,8 @@ export async function buildRequest(
   // включённые блоки; статичные — их текст (с макросами), динамические — от движка.
   // Роль блока (как в Таверне): 'system' идёт в системный промпт; 'user'/'assistant'
   // становятся отдельными сообщениями ПЕРЕД живой историей.
-  const chosen = presetForMode(ps, mode);
+  const picked = presetForMode(ps, mode);
+  const chosen = english ? { ...picked, blocks: englishBlocks(picked.blocks) } : picked;
   // «Эстафета» велит ставить <handover/>. Без сменщика на том конце передавать некому, и
   // ход оборвался бы на метке, — тогда блока (и его проверки в плане) для модели нет.
   const genres = activeGenres(chosen.blocks);
@@ -1474,8 +1477,8 @@ export async function buildRequest(
   systemParts.push(
     'Язык повествования',
     mode === 'rp'
-      ? `LANGUAGE (authoritative): all story text in ${narr}, whatever the language of instructions or cards. Keep names and proper nouns as given.`
-      : `LANGUAGE (authoritative): all story text (narration, thoughts, dialogue, choices) in ${narr}, whatever the language of instructions or cards. JSON keys, ids, emotion keys, outfit tags, moods and background ids stay exactly as given.`,
+      ? `LANGUAGE (authoritative): all story text in ${narr}, whatever the language of instructions or cards. ${english ? ENGLISH_LANGUAGE_RULE.trim() : 'Keep names and proper nouns as given.'}`
+      : `LANGUAGE (authoritative): all story text (narration, thoughts, dialogue, choices) in ${narr}, whatever the language of instructions or cards. JSON keys, ids, emotion keys, outfit tags, moods and background ids stay exactly as given.${english ? ENGLISH_LANGUAGE_RULE : ''}`,
     'language'
   );
   // Стиль русского. Блоки прозы теперь прямо задают современный стиль, но
@@ -1493,6 +1496,10 @@ export async function buildRequest(
       'style'
     );
   }
+  // То же для английского: у нетронутого «Открытого мира» эти правила уже стоят в блоке
+  // «Язык», выключенный тумблер языка уважаем, остальным пресетам говорит движок.
+  if (english && !foreign && !chosen.blocks.some((b, i) => (b.builtinKey === 'language' || b.builtinKey === 'rp_language') && (!b.enabled || ownsEnglishProse(picked.blocks[i]))))
+    systemParts.push('Стиль английского', `ENGLISH STYLE (authoritative).\n${ENGLISH_PROSE}`, 'style');
   // Реестр персонажей (patch character-registry) — идентичность по id + правило.
   // Единый WORLD STATE (Batch 8) — дата/деньги/долг/инвентарь + правила.
   const worldSplit = cacheMode ? { rules: '' } : undefined;
@@ -1600,7 +1607,7 @@ export async function buildRequest(
   // запрос не уложится. Что срезано — уже в саммари (журнал эпизодов + снапшот).
   // Бюджет — в единицах нашего счёта, но так, чтобы и по счёту ШЛЮЗА запрос не
   // вышел за бюджет из пресета и за лимит самого шлюза (см. gatewayLimit).
-  const budget = effectiveContextBudget((opts?.standin && useStandin.getState().contextBudget) || ps.contextBudget || 8000, undefined, turnMaxTokens(getPresetSettings(), mode, conn).value);
+  const budget = effectiveContextBudget((opts?.standin && useStandin.getState().contextBudget) || ps.contextBudget || 8000, undefined, turnMaxTokens(withStoryLanguage(getPresetSettings(), project), mode, conn).value);
   // ХВОСТ ПОСЛЕ ИСТОРИИ — сколько он займёт. Раньше здесь стояли круглые 400
   // токенов «на всё», а в хвост едут заметки автора, записка OOC, стоп-слова, план
   // размышления, вставки на глубине (у Dr. D там вся цепочка рассуждений) — легко
@@ -1883,7 +1890,9 @@ export async function buildRequest(
 
   // Напоминания по включённым блокам поведения — перед директивами хода, но уже
   // после всей истории: это последнее, что модель читает про то, КАК себя вести.
-  const depth = DEPTH_REMINDERS.filter((r) => r.keys.some((k) => enabledBuiltins.has(k)) && !(r.unless && enabledBuiltins.has(r.unless))).map((r) => r.text);
+  const depth = DEPTH_REMINDERS.filter((r) => r.keys.some((k) => enabledBuiltins.has(k)) && !(r.unless && enabledBuiltins.has(r.unless))).map((r) => (english ? toEnglishRules(r.text) : r.text));
+  // Переписка на русском перевешивает правило из начала запроса: повторяем у хода.
+  if (english && !off.has('language')) depth.push('Language: the whole reply in natural English, even if the scenes above or the move are in Russian.');
   // Тон и жанры называем по имени у самого хода: переписка в прежнем настроении иначе перевешивает.
   const tone = preset.blocks.filter((b) => b.enabled).map(toneName).find(Boolean);
   const [main, second] = genres.map(genreName);
@@ -2004,6 +2013,7 @@ export async function buildRequest(
     let plan =
       expandMacros(fillPlan(ps.thinkingPlan?.trim() || '', preset.blocks), ctx) ||
       composeThinkingPlan({ mode: mode === 'rp' ? 'rp' : 'vn', profile: ps.modelProfile, blocks: preset.blocks, banWords: !!banWords, compact: verbose, choices: choiceMode?.count });
+    if (english) plan = toEnglishRules(plan);
     if (!banWords) plan = plan.split('\n').filter((l) => !/^\s*\d+\.\s*BAN LIST/i.test(l)).join('\n');
 
     if (nativeThinker) {

@@ -1,3 +1,4 @@
+import { normalizeDictionary } from '../storage/dictionary';
 import type {
   TurnWriter,
   Project,
@@ -323,6 +324,8 @@ export function normalizeProject(raw: any): Project {
       .map((m) => ({ name: m.name, value: m.value })),
     // Переписка с ассистентом. Режем хвост: это вспомогательный разговор, и
     // разрастаться до размеров проекта ему незачем.
+    ...(raw?.storyLanguage === 'en' || raw?.storyLanguage === 'ru' ? { storyLanguage: raw.storyLanguage } : {}),
+    dictionary: normalizeDictionary(raw?.dictionary),
     assistantChat: arr<any>(raw?.assistantChat)
       .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
       .slice(-120),

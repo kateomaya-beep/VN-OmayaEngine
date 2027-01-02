@@ -1,3 +1,5 @@
+import { DictionaryPanel, useDictionaryPanel } from './components/DictionaryPanel';
+import { storyLanguage } from '../../ai/storyLanguage';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { markOpened } from '../../storage/lastOpened';
@@ -124,6 +126,9 @@ export function PlayerPage() {
           <>
             {/* Отношения/память/история переехали в Game Master (🎮) на верхней панели. */}
             <MenuItem icon="📜" label="История" onClick={() => setPanel('history')} />
+            {rp && (storyLanguage(s.project) === 'en' || !!s.project.dictionary?.length) && (
+              <MenuItem icon="📖" label="Словарик" onClick={() => useDictionaryPanel.setState({ open: true })} />
+            )}
             <MenuItem icon="💾" label={t('player.saves')} onClick={() => setPanel('saves')} />
             {!rp && <MenuItem icon="🔊" label={t('player.mixer')} onClick={() => setMixerOpen((v) => !v)} />}
             {/* Спрайты, фоны, музыка и телефон живут в сцене — в текстовом
@@ -243,6 +248,7 @@ export function PlayerPage() {
       )}
 
       <EditPanel open={panel === 'edit'} onClose={() => setPanel(null)} />
+      {rp && <DictionaryPanel />}
       <HistoryPanel open={panel === 'history'} onClose={() => setPanel(null)} />
       <AuthorNotesPanel open={notesOpen} onClose={() => setNotesOpen(false)} />
       <SaveLoadPanel open={panel === 'saves'} onClose={() => setPanel(null)} />

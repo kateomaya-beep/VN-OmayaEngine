@@ -382,6 +382,7 @@ export function PresetOrder({
         {!(alien && isRp) && engineRow('length', 'Длина хода', `Сейчас ${cfg.turnLength.min}–${cfg.turnLength.max} слов. Число задаётся ниже, в «Параметрах хода». Повторяется одной строкой в самом конце.`)}
         {engineRow('language', 'Язык повествования', 'На каком языке писать историю. Выбирается ниже, в «Параметрах хода».')}
         {cfg.narrativeLanguage !== 'en' && !hasLang && !alien && engineRow('style', 'Стиль русского', 'Современный литературный русский, без «ишь» и «гляди-ка».')}
+        {cfg.narrativeLanguage === 'en' && !hasLang && !alien && engineRow('style', 'Стиль английского', 'Современная английская проза, а не перевод с русского.')}
         {engineRow('order', 'Пояснение порядка', 'Говорит модели, что переписка новее памяти и важнее её.')}
       </Zone>
 
